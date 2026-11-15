@@ -90,13 +90,60 @@ type
     [TestCase('ES384', 'ES384,96')]
     [TestCase('ES512', 'ES512,132')]
     procedure TestSignatureWidthIsTheCurveFieldSize(AAlg: TJOSEAlgorithmId; AExpectedBytes: Integer);
+
+    // ES256 -> HS256 substitution with an EC public key file that has text before the PEM
+    // armour (the RSA unit covers each prefix shape)
+    [Test]
+    procedure TestPrefixedECPublicKeyIsRejectedAsHmacSecret;
   end;
 
 implementation
 
 uses
   System.DateUtils, System.IOUtils,
+  JOSE.Hashing.HMAC,
   JOSE.Tests.Utils;
+
+procedure TTestJWA.TestPrefixedECPublicKeyIsRejectedAsHmacSecret;
+var
+  LKeyBytes: TBytes;
+  LSigningInput, LSignature: TJOSEBytes;
+  LToken: TJWT;
+  LSigner: TJWS;
+  LJOSEError: string;
+begin
+  LoadKeys(TJOSEAlgorithmId.ES256);
+  LKeyBytes := TEncoding.ASCII.GetBytes('Bag Attributes'#10'    friendlyName: issuer'#10) +
+    FKeys.PublicKey.Key.AsBytes;
+
+  LSigningInput := TBase64.URLEncode('{"typ":"JWT","alg":"HS256"}') + '.' +
+    TBase64.URLEncode('{"iss":"Delphi JOSE and JWT Library","sub":"attacker"}');
+  LSignature := THMAC.Sign(LSigningInput, LKeyBytes, THMACAlgorithm.SHA256);
+
+  LToken := TJWT.Create;
+  try
+    LSigner := TJWS.Create(LToken);
+    try
+      LSigner.SetKey(LKeyBytes);
+      LSigner.CompactToken := LSigningInput + '.' + TBase64.URLEncode(LSignature.AsBytes);
+
+      LJOSEError := '';
+      try
+        LSigner.VerifySignature;
+      except
+        on E: EJOSEException do
+          LJOSEError := E.Message;
+      end;
+
+      Assert.Contains(LJOSEError, 'PEM-armoured',
+        'An EC public key file must be refused as an HMAC secret, whatever precedes the armour');
+    finally
+      LSigner.Free;
+    end;
+  finally
+    LToken.Free;
+  end;
+end;
 
 procedure TTestJWA.LoadKeys(AAlg: TJOSEAlgorithmId);
 var

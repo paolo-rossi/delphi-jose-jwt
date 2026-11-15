@@ -80,7 +80,9 @@ attacks ([Critical vulnerabilities in JSON Web Token libraries](https://auth0.co
   also has that public key, makes an HS256 token and uses the public key as the HMAC secret. A
   verifier that follows `alg` checks the HMAC with the same public key, and it matches.
 
-The library refuses PEM-armoured keys for HMAC, which stops the classic RS256 to HS256 swap. That is
+The library refuses PEM-armoured keys for HMAC, which stops the classic RS256 to HS256 swap. The
+armour is searched for anywhere in the key, so a key file with a BOM, `Bag Attributes` lines or a
+comment before `-----BEGIN` is refused as well. That is
 a backstop, not the control: it does not help when both algorithms are asymmetric, and it is
 switched off together with every other key check by `SetSkipVerificationKeyValidation`. The
 control is the allowlist:
