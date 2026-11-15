@@ -16,6 +16,7 @@ uses
   DUnitX.TestFramework,
 
   JOSE.Tests.Classes,
+  JOSE.Tests.Providers.JWE,
   JOSE.Core.JWT,
   JOSE.Core.JWS,
   JOSE.Core.JWA,
@@ -47,6 +48,8 @@ type
 
     [Test]
     procedure TestHMAC_SHA256_Vector;
+    [Test]
+    procedure TestHmacFailureIsACryptoError;
     [Test]
     procedure TestRSA_RS256_SignVerifyRoundTrip;
 
@@ -159,6 +162,39 @@ type
     procedure TestInterop_EC_DefaultExport_ReadByCryptoLib(const AKeyFilePrefix: string);
   end;
 
+  /// <summary>
+  ///   The JWE primitives (AES-GCM, RSA-OAEP) on the CryptoLib stack
+  /// </summary>
+  [TestFixture]
+  [Category('CryptoLib')]
+  TTestCryptoLibJWEPrimitives = class(TJWEPrimitivesTestBase)
+  protected
+    procedure RegisterStack; override;
+    procedure UnregisterStack; override;
+  end;
+
+  /// <summary>
+  ///   TJWE end to end on the CryptoLib stack
+  /// </summary>
+  [TestFixture]
+  [Category('CryptoLib')]
+  TTestCryptoLibJWETokens = class(TJWETokenTestBase)
+  protected
+    procedure RegisterStack; override;
+    procedure UnregisterStack; override;
+  end;
+
+  /// <summary>
+  ///   TJOSE and TJOSEConsumer with JWE on the CryptoLib stack
+  /// </summary>
+  [TestFixture]
+  [Category('CryptoLib')]
+  TTestCryptoLibJWEConsumer = class(TJWEConsumerTestBase)
+  protected
+    procedure RegisterStack; override;
+    procedure UnregisterStack; override;
+  end;
+
 implementation
 
 uses
@@ -178,7 +214,8 @@ end;
 procedure TTestCryptoLibProviders.TearDown;
 begin
   TJOSECryptoLibProviders.Unregister;
-  TJOSEProviders.RegisterProvider;
+  // Give the runner's stack back to whichever fixture runs next.
+  TTestStack.Restore;
   inherited;
 end;
 
@@ -189,6 +226,20 @@ begin
   LSig := THMAC.Sign(TEncoding.ANSI.GetBytes('plaintext'), TEncoding.ANSI.GetBytes('secret'), THMACAlgorithm.SHA256);
   LExpected := TBase64.Decode('XXv4q83DfQItSR7PCiZwWFlG10ah668c1cRsrKh6Ylg=').AsBytes;
   Assert.AreEqualMemory(@LExpected[0], @LSig[0], Length(LExpected));
+end;
+
+procedure TTestCryptoLibProviders.TestHmacFailureIsACryptoError;
+begin
+  // A failing HMAC is a crypto error, the type the JWE layer turns into its
+  // generic message: a bare Exception here would escape that mapping. The
+  // out-of-range digest is the cheapest way to reach the provider's error path.
+  Assert.WillRaise(
+    procedure
+    begin
+      THMAC.Sign(TEncoding.ASCII.GetBytes('input'), TEncoding.ASCII.GetBytes('key'),
+        THMACAlgorithm(3));
+    end,
+    EJOSECryptoException);
 end;
 
 procedure TTestCryptoLibProviders.TestRSA_PSS_SignVerifyRoundTrip(AAlg: TRSAAlgorithm);
@@ -705,7 +756,46 @@ begin
   Assert.AreEqual<Byte>(LMaterial.Y, LReimported.Y, 'Y should survive the crossing');
 end;
 
+{ TTestCryptoLibJWEPrimitives }
+
+procedure TTestCryptoLibJWEPrimitives.RegisterStack;
+begin
+  TJOSECryptoLibProviders.Register;
+end;
+
+procedure TTestCryptoLibJWEPrimitives.UnregisterStack;
+begin
+  TJOSECryptoLibProviders.Unregister;
+end;
+
+{ TTestCryptoLibJWETokens }
+
+procedure TTestCryptoLibJWETokens.RegisterStack;
+begin
+  TJOSECryptoLibProviders.Register;
+end;
+
+procedure TTestCryptoLibJWETokens.UnregisterStack;
+begin
+  TJOSECryptoLibProviders.Unregister;
+end;
+
+{ TTestCryptoLibJWEConsumer }
+
+procedure TTestCryptoLibJWEConsumer.RegisterStack;
+begin
+  TJOSECryptoLibProviders.Register;
+end;
+
+procedure TTestCryptoLibJWEConsumer.UnregisterStack;
+begin
+  TJOSECryptoLibProviders.Unregister;
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TTestCryptoLibProviders);
+  TDUnitX.RegisterTestFixture(TTestCryptoLibJWEPrimitives);
+  TDUnitX.RegisterTestFixture(TTestCryptoLibJWETokens);
+  TDUnitX.RegisterTestFixture(TTestCryptoLibJWEConsumer);
 
 end.

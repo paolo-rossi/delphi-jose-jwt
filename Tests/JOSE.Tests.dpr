@@ -30,6 +30,7 @@ uses
   JOSE.Tests.JWK in 'Source\JOSE.Tests.JWK.pas',
   JOSE.Tests.JWS in 'Source\JOSE.Tests.JWS.pas',
   JOSE.Tests.JWT in 'Source\JOSE.Tests.JWT.pas',
+  JOSE.Tests.JWE in 'Source\JOSE.Tests.JWE.pas',
   JOSE.Tests.TimeUnit in 'Source\JOSE.Tests.TimeUnit.pas',
   JOSE.Tests.Utils in 'Source\JOSE.Tests.Utils.pas',
   JOSE.Tests.Common in 'Source\JOSE.Tests.Common.pas',
@@ -37,7 +38,9 @@ uses
   JOSE.Tests.JWA.ECDSA in 'Source\JOSE.Tests.JWA.ECDSA.pas',
   JOSE.Tests.JWA.RSA in 'Source\JOSE.Tests.JWA.RSA.pas',
   JOSE.Tests.Providers in 'Source\JOSE.Tests.Providers.pas',
-  JOSE.Tests.Classes in 'Source\JOSE.Tests.Classes.pas';
+  JOSE.Tests.Providers.JWE in 'Source\JOSE.Tests.Providers.JWE.pas',
+  JOSE.Tests.Classes in 'Source\JOSE.Tests.Classes.pas',
+  JOSE.Tests.Wycheproof in 'Source\JOSE.Tests.Wycheproof.pas';
 
 var
   LRunner : ITestRunner;
@@ -53,6 +56,7 @@ begin
   try
     //Check command line options, will exit if invalid
     TDUnitX.CheckCommandLine;
+    System.Writeln('Provider stack: ', TTestStack.Name);
     //Create the test runner
     LRunner := TDUnitX.CreateRunner;
     //Tell the runner to use RTTI to find Fixtures

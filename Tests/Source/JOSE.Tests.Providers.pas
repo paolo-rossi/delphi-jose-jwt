@@ -20,7 +20,8 @@ uses
   JOSE.Crypto.Algorithms,
   JOSE.Signing.Base,
 
-  JOSE.Tests.Classes;
+  JOSE.Tests.Classes,
+  JOSE.Tests.Providers.JWE;
 
 type
   /// <summary>
@@ -92,6 +93,8 @@ type
   public
     [Setup]
     procedure Setup;
+    [TearDown]
+    procedure TearDown;
 
     [Test]
     procedure TestEmptyCertificateRaises;
@@ -108,10 +111,59 @@ type
     procedure TestPublicKeyEndsWithNewline(const ACertFile: string);
   end;
 
+  /// <summary>The JWE primitives (AES-GCM, RSA-OAEP) on the default OpenSSL (Indy) stack</summary>
+  [TestFixture]
+  TTestDefaultJWEPrimitives = class(TJWEPrimitivesTestBase)
+  protected
+    procedure RegisterStack; override;
+    procedure UnregisterStack; override;
+  end;
+
+  /// <summary>TJWE end to end on the default OpenSSL (Indy) stack</summary>
+  [TestFixture]
+  TTestDefaultJWETokens = class(TJWETokenTestBase)
+  protected
+    procedure RegisterStack; override;
+    procedure UnregisterStack; override;
+  end;
+
+  /// <summary>TJOSE and TJOSEConsumer with JWE on the default OpenSSL (Indy) stack</summary>
+  [TestFixture]
+  TTestDefaultJWEConsumer = class(TJWEConsumerTestBase)
+  protected
+    procedure RegisterStack; override;
+    procedure UnregisterStack; override;
+  end;
+
+  /// <summary>
+  ///   The default stack with an OpenSSL that lacks the JWE functions (simulated: the
+  ///   JoseSSL load flags are set to "loaded, not available")
+  /// </summary>
+  [TestFixture]
+  TTestDefaultJWEWithoutSupport = class
+  public
+    [Setup]
+    procedure Setup;
+    [TearDown]
+    procedure TearDown;
+
+    [Test]
+    procedure JWEReportsTheMissingCapability;
+    [Test]
+    procedure JWEVersionIsChecked;
+    [Test]
+    procedure JWSIsUnaffected;
+  end;
+
 implementation
 
 uses
-  System.SysUtils, System.IOUtils;
+  System.SysUtils, System.IOUtils,
+  JOSE.Types.Bytes,
+  JOSE.Core.JWA,
+  JOSE.Core.JWT,
+  JOSE.Core.Builder,
+  JOSE.OpenSSL.Headers;
 
 procedure TTestKeyMaterialProviders.Setup;
 begin
@@ -123,7 +175,7 @@ end;
 
 procedure TTestKeyMaterialProviders.TearDown;
 begin
-  TJOSEProviders.RegisterProvider;
+  TTestStack.Restore;
   inherited;
 end;
 
@@ -354,6 +406,12 @@ begin
   TJOSEProviders.RegisterProvider;
 end;
 
+procedure TTestCertificateProvider.TearDown;
+begin
+  TTestStack.Restore;
+  inherited;
+end;
+
 procedure TTestCertificateProvider.TestEmptyCertificateRaises;
 begin
   // The prefix check used to read @ACertificate[0] before testing the length,
@@ -401,8 +459,162 @@ begin
   Assert.AreEqual<Byte>(10, LPem[High(LPem)], 'A PEM should end with a newline');
 end;
 
+{ TTestDefaultJWEPrimitives }
+
+procedure TTestDefaultJWEPrimitives.RegisterStack;
+begin
+  TJOSEProviders.RegisterProvider;
+end;
+
+procedure TTestDefaultJWEPrimitives.UnregisterStack;
+begin
+  TJOSEProviders.UnregisterProvider;
+end;
+
+{ TTestDefaultJWETokens }
+
+procedure TTestDefaultJWETokens.RegisterStack;
+begin
+  TJOSEProviders.RegisterProvider;
+end;
+
+procedure TTestDefaultJWETokens.UnregisterStack;
+begin
+  TJOSEProviders.UnregisterProvider;
+end;
+
+{ TTestDefaultJWEConsumer }
+
+procedure TTestDefaultJWEConsumer.RegisterStack;
+begin
+  TJOSEProviders.RegisterProvider;
+end;
+
+procedure TTestDefaultJWEConsumer.UnregisterStack;
+begin
+  TJOSEProviders.UnregisterProvider;
+end;
+
+{ TTestDefaultJWEWithoutSupport }
+
+const
+  JWE_TEST_HMAC_SECRET = 'my_very_long_and_safe_secret_key';
+
+procedure SimulateOpenSSLWithoutJWE;
+begin
+  JoseSSL.FJWESupportLoaded := True;
+  JoseSSL.FJWESupportAvailable := False;
+end;
+
+procedure TTestDefaultJWEWithoutSupport.Setup;
+begin
+  // The JoseSSL flags only mean something to the default stack
+  TJOSEProviders.RegisterProvider;
+end;
+
+procedure TTestDefaultJWEWithoutSupport.TearDown;
+begin
+  // The next use resolves the symbols again, for real
+  JoseSSL.FJWESupportLoaded := False;
+  JoseSSL.FJWESupportAvailable := False;
+  TTestStack.Restore;
+end;
+
+procedure TTestDefaultJWEWithoutSupport.JWEReportsTheMissingCapability;
+var
+  LKey, LCompact: TJOSEBytes;
+  LToken: TJWT;
+  LMessage: string;
+begin
+  LKey := TJOSEBytes.RandomBytes(32);
+  LToken := TJWT.Create;
+  try
+    LToken.Claims.Subject := 'alice';
+    LCompact := TJOSE.Encrypt(LKey, LToken, TJOSEAlgorithmId.Dir, TJOSEEncryptionAlgorithmId.A256GCM);
+
+    SimulateOpenSSLWithoutJWE;
+
+    // Encryption and decryption alike say what is missing: on decryption it must not
+    // turn into the generic "JWE decryption failed"
+    LMessage := '';
+    try
+      TJOSE.Decrypt(LKey, LCompact).Free;
+    except
+      on E: EJOSEProvidersNotRegistered do
+        LMessage := E.Message;
+    end;
+    Assert.Contains(LMessage, '1.0.2', 'Decrypt');
+
+    LMessage := '';
+    try
+      TJOSE.Encrypt(LKey, LToken, TJOSEAlgorithmId.Dir, TJOSEEncryptionAlgorithmId.A256GCM);
+    except
+      on E: EJOSEProvidersNotRegistered do
+        LMessage := E.Message;
+    end;
+    Assert.Contains(LMessage, '1.0.2', 'Encrypt');
+  finally
+    LToken.Free;
+  end;
+end;
+
+procedure TTestDefaultJWEWithoutSupport.JWEVersionIsChecked;
+var
+  LKey: TJOSEBytes;
+  LToken: TJWT;
+begin
+  // A real JWE operation loads the library and resolves the JWE symbols first,
+  // so the checks below have something to look at
+  LKey := TJOSEBytes.RandomBytes(32);
+  LToken := TJWT.Create;
+  try
+    LToken.Claims.Subject := 'alice';
+    TJOSE.Encrypt(LKey, LToken, TJOSEAlgorithmId.Dir, TJOSEEncryptionAlgorithmId.A256GCM);
+  finally
+    LToken.Free;
+  end;
+
+  // 1.0.2 is the first release whose RSA-OAEP digest controls JWE needs:
+  // OPENSSL_VERSION_NUMBER is 0xMNNFFPPS, so 1.0.1 sorts below 1.0.2
+  Assert.IsFalse(JoseSSL.VersionSupportsJWE(0), 'No version must not pass');
+  Assert.IsFalse(JoseSSL.VersionSupportsJWE($1000100F), '1.0.1 final must not pass');
+  Assert.IsTrue(JoseSSL.VersionSupportsJWE($10002000), '1.0.2 must pass');
+  Assert.IsTrue(JoseSSL.VersionSupportsJWE($1000200F), '1.0.2 final must pass');
+  Assert.IsTrue(JoseSSL.VersionSupportsJWE($10100000), '1.1.0 must pass');
+
+  // And the library the suite runs against is one of the accepted ones
+  Assert.IsTrue(JoseSSL.EnsureJWESupport, 'The OpenSSL in Tests\Exe must support JWE');
+end;
+
+procedure TTestDefaultJWEWithoutSupport.JWSIsUnaffected;
+var
+  LToken, LRead: TJWT;
+  LCompact: TJOSEBytes;
+begin
+  SimulateOpenSSLWithoutJWE;
+
+  LToken := TJWT.Create;
+  try
+    LToken.Claims.Subject := 'alice';
+    LCompact := TJOSE.SerializeCompact(TJOSEBytes(JWE_TEST_HMAC_SECRET), TJOSEAlgorithmId.HS256, LToken);
+  finally
+    LToken.Free;
+  end;
+
+  LRead := TJOSE.Verify(TJOSEBytes(JWE_TEST_HMAC_SECRET), LCompact);
+  try
+    Assert.IsTrue(Assigned(LRead) and LRead.Verified);
+  finally
+    LRead.Free;
+  end;
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TTestKeyMaterialProviders);
+  TDUnitX.RegisterTestFixture(TTestDefaultJWEPrimitives);
+  TDUnitX.RegisterTestFixture(TTestDefaultJWETokens);
+  TDUnitX.RegisterTestFixture(TTestDefaultJWEConsumer);
+  TDUnitX.RegisterTestFixture(TTestDefaultJWEWithoutSupport);
   TDUnitX.RegisterTestFixture(TTestCertificateProvider);
 
 end.

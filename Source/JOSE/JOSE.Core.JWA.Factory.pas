@@ -28,7 +28,8 @@ uses
   JOSE.Core.JWA,
   JOSE.Core.JWA.Signing,
   JOSE.Core.JWA.Compression,
-  JOSE.Core.JWA.Encryption;
+  JOSE.Core.JWA.Encryption,
+  JOSE.Core.JWA.KeyManagement;
 
 type
   TJOSEAlgorithmRegistry<T: IJOSEAlgorithm> = class
@@ -39,11 +40,21 @@ type
     constructor Create(const AName: string);
     destructor Destroy; override;
 
+    /// <summary>The algorithm registered under the identifier, nil when none is</summary>
     function GetAlgorithm(AAlgorithmIdentifier: string): T;
 
-    function RegisterAlgorithm(AAlgorithm: T): TJOSEAlgorithmRegistry<T>;
+    /// <summary>Registers under GetAlgorithmIdentifier.AsString (an "alg" value)</summary>
+    function RegisterAlgorithm(AAlgorithm: T): TJOSEAlgorithmRegistry<T>; overload;
+    /// <summary>
+    ///   Registers under an explicit identifier: for the namespaces that are
+    ///   not "alg", like "enc" and "zip"
+    /// </summary>
+    function RegisterAlgorithm(const AIdentifier: string; AAlgorithm: T): TJOSEAlgorithmRegistry<T>; overload;
     procedure UnregisterAlgorithm(AAlgId: string); overload;
     procedure UnregisterAlgorithm(AAlgId: TJOSEAlgorithmId); overload;
+
+    /// <summary>The header member the registry resolves: "alg", "enc" or "zip"</summary>
+    property Name: string read FName;
   end;
 
   /// <summary>
@@ -62,6 +73,7 @@ type
     FInstanceLock: TObject;
   private
     FSigningAlgorithmRegistry: TJOSEAlgorithmRegistry<IJOSESigningAlgorithm>;
+    FKeyManagementAlgorithmRegistry: TJOSEAlgorithmRegistry<IJOSEKeyManagementAlgorithm>;
     FEncryptionAlgorithmRegistry: TJOSEAlgorithmRegistry<IJOSEEncryptionAlgorithm>;
     FCompressionAlgorithmRegistry: TJOSEAlgorithmRegistry<IJOSECompressionAlgorithm>;
 
@@ -71,8 +83,13 @@ type
   public
     destructor Destroy; override;
 
+    /// <summary>JWS "alg". A JWS must resolve its algorithm here and nowhere else</summary>
     property SigningAlgorithmRegistry: TJOSEAlgorithmRegistry<IJOSESigningAlgorithm>
       read FSigningAlgorithmRegistry;
+    /// <summary>JWE "alg". A JWE must resolve its algorithm here and nowhere else</summary>
+    property KeyManagementAlgorithmRegistry: TJOSEAlgorithmRegistry<IJOSEKeyManagementAlgorithm>
+      read FKeyManagementAlgorithmRegistry;
+    /// <summary>JWE "enc"</summary>
     property EncryptionAlgorithmRegistry: TJOSEAlgorithmRegistry<IJOSEEncryptionAlgorithm>
       read FEncryptionAlgorithmRegistry;
     property CompressionAlgorithmRegistry: TJOSEAlgorithmRegistry<IJOSECompressionAlgorithm>
@@ -106,7 +123,13 @@ end;
 
 function TJOSEAlgorithmRegistry<T>.RegisterAlgorithm(AAlgorithm: T): TJOSEAlgorithmRegistry<T>;
 begin
-  FAlgorithms.Add(AAlgorithm.GetAlgorithmIdentifier.AsString, AAlgorithm);
+  Result := RegisterAlgorithm(AAlgorithm.GetAlgorithmIdentifier.AsString, AAlgorithm);
+end;
+
+function TJOSEAlgorithmRegistry<T>.RegisterAlgorithm(const AIdentifier: string;
+  AAlgorithm: T): TJOSEAlgorithmRegistry<T>;
+begin
+  FAlgorithms.Add(AIdentifier, AAlgorithm);
   Result := Self;
 end;
 
@@ -147,14 +170,37 @@ begin
 {$ENDIF}
   ;
 
-  FEncryptionAlgorithmRegistry := TJOSEAlgorithmRegistry<IJOSEEncryptionAlgorithm>.Create('alg');
+  // JWE "alg". RSA-OAEP needs RSA, so it shares the RSA_SIGNING gate with RS*/PS*
+  FKeyManagementAlgorithmRegistry := TJOSEAlgorithmRegistry<IJOSEKeyManagementAlgorithm>.Create('alg');
+  FKeyManagementAlgorithmRegistry
+    .RegisterAlgorithm(TDirAlgorithm.Dir)
+{$IFDEF RSA_SIGNING}
+    .RegisterAlgorithm(TRSAOAEPAlgorithm.RSAOAEP)
+    .RegisterAlgorithm(TRSAOAEPAlgorithm.RSAOAEP256)
+{$ENDIF}
+  ;
 
-  FCompressionAlgorithmRegistry := TJOSEAlgorithmRegistry<IJOSECompressionAlgorithm>.Create('alg');
+  // JWE "enc". Registered unconditionally: AES-GCM does not depend on
+  // RSA_SIGNING, only on a provider stack that implements IJOSEAESGCMProvider
+  FEncryptionAlgorithmRegistry := TJOSEAlgorithmRegistry<IJOSEEncryptionAlgorithm>.Create('enc');
+  FEncryptionAlgorithmRegistry
+    .RegisterAlgorithm(TJOSEEncryptionAlgorithmId.A128GCM.AsString, TAESGCMAlgorithm.A128GCM)
+    .RegisterAlgorithm(TJOSEEncryptionAlgorithmId.A192GCM.AsString, TAESGCMAlgorithm.A192GCM)
+    .RegisterAlgorithm(TJOSEEncryptionAlgorithmId.A256GCM.AsString, TAESGCMAlgorithm.A256GCM)
+    .RegisterAlgorithm(TJOSEEncryptionAlgorithmId.A128CBC_HS256.AsString, TAESCBCHMACAlgorithm.A128CBC_HS256)
+    .RegisterAlgorithm(TJOSEEncryptionAlgorithmId.A192CBC_HS384.AsString, TAESCBCHMACAlgorithm.A192CBC_HS384)
+    .RegisterAlgorithm(TJOSEEncryptionAlgorithmId.A256CBC_HS512.AsString, TAESCBCHMACAlgorithm.A256CBC_HS512);
+
+  // JWE "zip". Pure RTL, so unconditional
+  FCompressionAlgorithmRegistry := TJOSEAlgorithmRegistry<IJOSECompressionAlgorithm>.Create('zip');
+  FCompressionAlgorithmRegistry
+    .RegisterAlgorithm(JWE_COMPRESSION_DEFLATE, TDeflateCompressionAlgorithm.Deflate);
 end;
 
 destructor TJOSEAlgorithmRegistryFactory.Destroy;
 begin
   FSigningAlgorithmRegistry.Free;
+  FKeyManagementAlgorithmRegistry.Free;
   FEncryptionAlgorithmRegistry.Free;
   FCompressionAlgorithmRegistry.Free;
 
@@ -165,12 +211,19 @@ class function TJOSEAlgorithmRegistryFactory.GetInstance: TJOSEAlgorithmRegistry
 begin
   // The singleton is built during unit initialization, which the RTL runs
   // before any user code, so the common path is a plain read. The guarded
-  // branch below only covers a call that arrives after finalization freed it:
-  // unguarded lazy construction let two threads verifying their first token
-  // each build a registry, one of which was then leaked along with anything
-  // registered on it
+  // branch below covers a call that arrives after finalization freed the
+  // singleton *and* its lock (from another unit's finalization, say): both are
+  // rebuilt, so the late call gets a registry instead of calling
+  // TMonitor.Enter(nil). That rebuilt instance is never freed - the process is
+  // shutting down - while the normal path still frees everything. The
+  // double-checked creation is what stops two threads verifying their first
+  // token from each building an instance, one of which would be leaked along
+  // with anything registered on it
   if not Assigned(FInstance) then
   begin
+    if not Assigned(FInstanceLock) then
+      FInstanceLock := TObject.Create;
+
     TMonitor.Enter(FInstanceLock);
     try
       if not Assigned(FInstance) then

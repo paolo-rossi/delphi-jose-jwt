@@ -26,12 +26,26 @@ uses
   JOSE.Core.JWK,
   JOSE.Core.JWT,
   JOSE.Core.JWS,
-  JOSE.Core.JWE;
+  JOSE.Core.JWE,
+  JOSE.Core.JWE.Header;
 
 type
   /// <summary>
   ///   JOSE Context (for the Consumer)
   /// </summary>
+  /// <remarks>
+  ///   <para>
+  ///     For a JWE the claims are empty until the consumer has decrypted the
+  ///     token (TJOSEConsumer.ProcessContext): the context parses, it does not
+  ///     decrypt
+  ///   </para>
+  ///   <para>
+  ///     GetHeader and GetClaims describe the same layer. For a JWE that has not
+  ///     been processed yet, that is the outer header (the only one there is);
+  ///     once the consumer has processed a nested JWT, both are the inner JWS's.
+  ///     The outer JWE header stays available through GetJWEHeader
+  ///   </para>
+  /// </remarks>
   TJOSEContext = class
   private
     FCompactToken: TJOSEBytes;
@@ -46,8 +60,20 @@ type
     function GetJOSEObject: TJOSEParts; overload;
     function GetJOSEObject<T: TJOSEParts>: T; overload;
 
+    /// <summary>
+    ///   The header of the layer GetClaims describes. For a JWE it is the outer
+    ///   header until the consumer has processed it; after a nested JWT it is
+    ///   the inner JWS header, and GetJWEHeader gives the outer one
+    /// </summary>
     function GetHeader: TJWTHeader;
+    /// <summary>
+    ///   The outer JWE header when the token is a JWE, nil for a JWS. A
+    ///   separate object from GetHeader: both are parsed from the same part,
+    ///   so their content is the same until a nested JWT is processed
+    /// </summary>
+    function GetJWEHeader: TJWEHeader;
 
+    /// <summary>The claims the consumer validated: the inner JWS's for a nested JWT</summary>
     function GetClaims: TJWTClaims; overload;
     function GetClaims<T: TJWTClaims>: T; overload;
   end;
@@ -81,11 +107,16 @@ end;
 
 procedure TJOSEContext.FromCompactToken;
 begin
-  // Raises for a JWE, for a wrong part count and for a part that is not
-  // base64url, all with the same messages every other parse path uses
-  TJOSECompactSerialization.Split(FCompactToken).CheckIsJWS;
+  // The part count decides: 3 is a JWS, 5 a JWE, anything else is malformed.
+  // A JWE is only parsed here (header and parts): the context holds no key,
+  // so decryption, and with it the claims, comes later from the consumer
+  case TJOSECompactSerialization.Split(FCompactToken).Kind of
+    TJOSECompactKind.JWS: FJOSEObject := TJWS.Create(FJWT);
+    TJOSECompactKind.JWE: FJOSEObject := TJWE.Create(FJWT);
+  else
+    raise EJOSEException.Create(SJOSEMalformedCompactSerialization);
+  end;
 
-  FJOSEObject := TJWS.Create(FJWT);
   try
     FJOSEObject.CompactToken := FCompactToken;
   except
@@ -114,6 +145,14 @@ end;
 function TJOSEContext.GetHeader: TJWTHeader;
 begin
   Result := FJWT.Header;
+end;
+
+function TJOSEContext.GetJWEHeader: TJWEHeader;
+begin
+  if FJOSEObject is TJWE then
+    Result := TJWE(FJOSEObject).Header
+  else
+    Result := nil;
 end;
 
 function TJOSEContext.GetJOSEObject: TJOSEParts;
