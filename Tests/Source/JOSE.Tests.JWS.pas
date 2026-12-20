@@ -127,6 +127,20 @@ type
     [TestCase('exp',   '{"alg":"HS256","crit":["exp"],"exp":1}', '|')]
     [TestCase('Empty', '{"alg":"HS256","crit":[]}', '|')]
     procedure TestCriticalHeaderIsRejected(const AHeader: string);
+
+    // RFC 7515 par. 4 / RFC 7519 par. 4: a duplicate member is refused, since the RTL would read the first and most
+    // other libraries the last. The signature is genuine, so only the duplicate can make it fail
+    [Test]
+    [TestCase('Header alg',     '{"alg":"HS256","alg":"none"}|{"sub":"alice"}|alg', '|')]
+    [TestCase('Claim sub',      '{"alg":"HS256"}|{"sub":"alice","sub":"admin"}|sub', '|')]
+    [TestCase('Escaped name',   '{"alg":"HS256"}|{"sub":"alice","\u0073ub":"admin"}|sub', '|')]
+    [TestCase('Nested object',  '{"alg":"HS256"}|{"sub":"alice","ctx":{"role":"user","role":"admin"}}|role', '|')]
+    [TestCase('Inside an array','{"alg":"HS256"}|{"sub":"alice","ids":[{"id":1,"id":2}]}|id', '|')]
+    procedure TestDuplicateMemberIsRejected(const AHeader, APayload, AName: string);
+
+    // JSON names are case-sensitive: these are two different members
+    [Test]
+    procedure TestMembersDifferingInCaseAreAccepted;
   end;
 
 implementation
@@ -146,6 +160,40 @@ begin
     procedure begin FJWS.VerifySignature end,
     EJOSEException, 'The JWS header has a "crit" member: critical extensions are not supported');
   Assert.IsFalse(FJWT.Verified, 'A token refused for "crit" must not be marked as verified');
+end;
+
+procedure TTestJWS.TestDuplicateMemberIsRejected(const AHeader, APayload, AName: string);
+var
+  LSigningInput: TJOSEBytes;
+  LSignature: TBytes;
+begin
+  LSigningInput := Segment(AHeader) + '.' + Segment(APayload);
+  LSignature := THMAC.Sign(LSigningInput.AsBytes, TJOSEBytes(SECRET).AsBytes, THMACAlgorithm.SHA256);
+
+  FJWS.SetKey(SECRET);
+  Assert.WillRaiseWithMessage(
+    procedure
+    begin
+      FJWS.CompactToken := LSigningInput + '.' + TBase64.URLEncode(LSignature);
+      FJWS.VerifySignature;
+    end,
+    EJOSEException, Format('The token segment has the member "%s" more than once', [AName]));
+  Assert.IsFalse(FJWT.Verified, 'A token refused for a duplicate member must not be marked as verified');
+end;
+
+procedure TTestJWS.TestMembersDifferingInCaseAreAccepted;
+var
+  LSigningInput: TJOSEBytes;
+  LSignature: TBytes;
+begin
+  LSigningInput := Segment('{"alg":"HS256"}') + '.' + Segment('{"sub":"alice","Sub":"admin"}');
+  LSignature := THMAC.Sign(LSigningInput.AsBytes, TJOSEBytes(SECRET).AsBytes, THMACAlgorithm.SHA256);
+
+  FJWS.SetKey(SECRET);
+  FJWS.CompactToken := LSigningInput + '.' + TBase64.URLEncode(LSignature);
+
+  Assert.IsTrue(FJWS.VerifySignature, 'The signature is genuine');
+  Assert.AreEqual('alice', FJWT.Claims.Subject);
 end;
 
 function TTestJWS.Segment(const AJSON: string): string;

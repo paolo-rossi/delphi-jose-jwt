@@ -463,6 +463,7 @@ resourcestring
   SJOSEJWKNoPublicHalf = '[JWK] Only RSA and EC keys have a public half - an [oct] key is entirely secret';
   SJOSEJWKMissingCrv = '[JWK] Missing required JWK member [crv]';
   SJOSEJWKInvalidJSON = '[JWK] Invalid JSON';
+  SJOSEJWKDuplicateMember = '[JWK] The member "%s" appears more than once';
   SJOSEJWKThumbprintUnsupportedKeyType = '[JWK] Unable to compute the thumbprint for this key type';
   SJOSEJWKErrorLoadingOpenSSL = '[JWK] Error loading OpenSSL libraries';
   SJOSEJWKThumbprintMissingMember = '[JWK] Unable to compute the thumbprint: missing required member [%s]';
@@ -636,7 +637,8 @@ const
   );
 
 /// <summary>
-///   Parses AJSON and returns it as a JSON object, raising AError if it is not one.
+///   Parses AJSON and returns it as a JSON object, raising AError if it is not one, and EJOSEJWKException if an
+///   object in it has a member name more than once.
 /// </summary>
 /// <remarks>
 ///   ParseJSONValue returns whatever the document happens to be, so a well-formed non-object
@@ -647,12 +649,20 @@ const
 function ParseJSONObject(const AJSON, AError: string): TJSONObject;
 var
   LParsed: TJSONValue;
+  LName: string;
 begin
   LParsed := TJSONObject.ParseJSONValue(AJSON);
   if not (LParsed is TJSONObject) then
   begin
     LParsed.Free;
     raise EJOSEJWKException.Create(AError);
+  end;
+
+  // RFC 7517 par. 4: member names must be unique, and the RTL would read the first where others read the last
+  if TJSONUtils.FindDuplicateMember(LParsed, LName) then
+  begin
+    LParsed.Free;
+    raise EJOSEJWKException.CreateFmt(SJOSEJWKDuplicateMember, [LName]);
   end;
   Result := TJSONObject(LParsed);
 end;

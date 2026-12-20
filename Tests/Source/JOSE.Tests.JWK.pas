@@ -403,6 +403,10 @@ begin
   CheckRaises('{}', 'Missing [kty]');
   CheckRaises('{"use":"sig"}', 'Missing [kty]');
   CheckRaises('{"kty":"XYZ"}', 'Unrecognized [kty]');
+
+  // RFC 7517 4: member names are unique. The RTL would read the first, other libraries the last
+  CheckRaises('{"kty":"oct","k":"AAAA","k":"BBBB"}', 'Duplicate [k]');
+  CheckRaises('{"kty":"oct","k":"AAAA","\u006b":"BBBB"}', 'Duplicate [k], escaped');
 end;
 
 procedure TTestJWK.TestEC_Thumbprint_Vector;
@@ -1618,6 +1622,10 @@ begin
   CheckRaises('{"keys":[{"kty":null}]}', '[kty] is null');
   CheckRaises('{"keys":[{"kty":"RSA","kid":"rsa","n":"' + RFC7517_A1_MODULUS + '","e":"AQAB"},' +
     '{"use":"sig"}]}', 'A key without [kty] next to a valid one');
+
+  // A duplicate anywhere in the document, the keys included
+  CheckRaises('{"keys":[],"keys":[]}', 'Duplicate [keys]');
+  CheckRaises('{"keys":[{"kty":"oct","k":"AAAA","kid":"a","kid":"b"}]}', 'Duplicate [kid] in a key');
 end;
 
 procedure TTestJWK.TestJWKS_FromJSON_AcceptsEmptyKeysArray;

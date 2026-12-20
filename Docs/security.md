@@ -209,6 +209,7 @@ the token header asks for it. See the [JWE guide](jwe-guide.md#compression).
 | HMAC refuses PEM keys | Defence in depth against RS256 to HS256 substitution |
 | Weak keys refused | HMAC keys shorter than the hash, RSA keys under 2048 bits, RSA exponents that are even or below 3 |
 | Strict base64url | Only `A-Z a-z 0-9 - _`, no padding or whitespace. Lenient decoding would give one token many valid spellings, defeating denylists and replay caches. `TBase64.StrictURLDecoding := False` turns it off for non-conforming issuers |
+| Duplicate JSON members refused | A header, claims set or JWK with the same member name twice is rejected (RFC 7515/7519/7517 §4). The Delphi RTL would read the first, most other languages' libraries the last, so two services could read different claims from one token |
 | ECDSA signature length checked | A signature must be exactly `2 * curve size` bytes, before it reaches the provider |
 | Constant-time comparisons | HMAC signatures and JWE tags are compared without early exit |
 | JWE errors reveal nothing | Every decryption failure gives the same `JWE decryption failed`, and a wrong RSA-OAEP key fails the same way as a tampered tag |

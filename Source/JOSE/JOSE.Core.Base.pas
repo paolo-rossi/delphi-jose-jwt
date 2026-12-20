@@ -181,6 +181,7 @@ uses
 
 resourcestring
   SJOSEInvalidJSONSegment = 'The token segment is not a valid JSON object';
+  SJOSEDuplicateJSONMember = 'The token segment has the member "%s" more than once';
 
 { TJOSECompactSerialization }
 
@@ -303,6 +304,7 @@ end;
 procedure TJOSEBase.SetJSONFromBytes(const AJSON: TJOSEBytes);
 var
   LValue: TJSONValue;
+  LName: string;
 begin
   LValue := TJSONObject.ParseJSONValue(AJSON.AsBytes, 0, True);
 
@@ -316,6 +318,13 @@ begin
   begin
     LValue.Free;
     raise EJOSEException.Create(SJOSEInvalidJSONSegment);
+  end;
+
+  // RFC 7515 par. 4 / RFC 7519 par. 4: reject, rather than read the first duplicate where other libraries read the last
+  if TJSONUtils.FindDuplicateMember(LValue, LName) then
+  begin
+    LValue.Free;
+    raise EJOSEException.CreateFmt(SJOSEDuplicateJSONMember, [LName]);
   end;
 
   FJSON.Free;

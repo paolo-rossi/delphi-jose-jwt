@@ -48,6 +48,18 @@ type
     ///   *object*: a bare string, array, number or literal is rejected
     /// </summary>
     class function IsValidJSONObject(const AValue: string): Boolean;
+
+    /// <summary>
+    ///   Looks for an object, at any depth in AValue, that has the same member name more than once, and returns the
+    ///   first such name in AName.
+    /// </summary>
+    /// <remarks>
+    ///   The RTL parser keeps every duplicate and GetValue returns the first, where most other JSON libraries keep the
+    ///   last: two components reading the same token would see different claims. RFC 7515 par. 4, RFC 7517 par. 4 and
+    ///   RFC 7519 par. 4 allow a parser to reject such a document, which is what callers do with a True result. Names
+    ///   are compared after unescaping and case-sensitively, as JSON defines them.
+    /// </remarks>
+    class function FindDuplicateMember(AValue: TJSONValue; out AName: string): Boolean;
     class function IsJSONBool(AJSON: TJSONValue): Boolean;
     class function GetJSONBool(AJSON: TJSONValue): Boolean;
 
@@ -89,7 +101,8 @@ type
 implementation
 
 uses
-  System.TypInfo;
+  System.TypInfo,
+  System.Generics.Collections;
 
 resourcestring
   SJOSEJSONValueNotBoolean = 'The JSON value is not boolean';
@@ -381,6 +394,44 @@ begin
     LValue.Free;
   except
     Result := False;
+  end;
+end;
+
+class function TJSONUtils.FindDuplicateMember(AValue: TJSONValue; out AName: string): Boolean;
+var
+  LNames: TDictionary<string, Boolean>;
+  LPair: TJSONPair;
+  LItem: TJSONValue;
+begin
+  Result := False;
+  AName := '';
+
+  if AValue is TJSONObject then
+  begin
+    // A dictionary rather than a scan of the members seen so far: a token is attacker-sized
+    LNames := TDictionary<string, Boolean>.Create;
+    try
+      for LPair in TJSONObject(AValue) do
+      begin
+        if LNames.ContainsKey(LPair.JsonString.Value) then
+        begin
+          AName := LPair.JsonString.Value;
+          Exit(True);
+        end;
+        LNames.Add(LPair.JsonString.Value, True);
+
+        if FindDuplicateMember(LPair.JsonValue, AName) then
+          Exit(True);
+      end;
+    finally
+      LNames.Free;
+    end;
+  end
+  else if AValue is TJSONArray then
+  begin
+    for LItem in TJSONArray(AValue) do
+      if FindDuplicateMember(LItem, AName) then
+        Exit(True);
   end;
 end;
 
