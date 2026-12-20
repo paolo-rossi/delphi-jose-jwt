@@ -576,8 +576,9 @@ suggests), register a validator that tests `AContext.GetHeader.HeaderType`.
 `SetVerificationKey` and `SetExpectedAlgorithms` are covered in the [JWS guide](jws-guide.md).
 Always set `SetExpectedAlgorithms` to the algorithms you actually issue: the default accepts every
 signing algorithm, which opens the door to algorithm-substitution attacks when the key is an RSA or
-EC public key. `SetSkipSignatureVerification`, `SetSkipVerificationKeyValidation` and
-`SetDisableRequireSignature` exist for testing and special cases; a consumer that uses them does not
+EC public key. List only algorithms of the key's family: never `HS*` next to `RS*`, `PS*` or `ES*`.
+`SetSkipSignatureVerification`, `SetSkipVerificationKeyValidation` and `SetDisableRequireSignature`
+exist for testing and special cases; a consumer that uses them does not
 authenticate the token.
 
 ---

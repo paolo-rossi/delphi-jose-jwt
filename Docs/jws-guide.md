@@ -589,7 +589,10 @@ consumer: JWS algorithm [HS256] is not listed among those expected
 
 The `alg` is checked before any cryptography. **The default list is every signing algorithm except
 `none`**, so a consumer built without `SetExpectedAlgorithms` takes the algorithm from the token,
-just like `TJOSE.Verify`. Always set it to what you actually issue.
+just like `TJOSE.Verify`. Always set it to what you actually issue, and keep it to the family of the
+verification key: `HS*` for a secret, `RS*`/`PS*` for an RSA key, the one `ES*` of the curve for an
+EC key. Adding `HS256` to the list above would leave only the PEM check between you and the forged
+token. See [one family per key](security.md#always-set-the-expected-algorithms).
 
 The signature-related consumer options:
 

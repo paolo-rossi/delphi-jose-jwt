@@ -481,9 +481,12 @@ Notes on the flow:
 - Reusing the same context for `ProcessContext` avoids parsing the token twice.
 - `SetVerificationKey` takes `TJOSEBytes`, so you pass `LKeyPair.PublicKey.Key` (the raw PEM /
   secret bytes), not the `TJWK` object.
-- **Always constrain `SetExpectedAlgorithms`.** The builder's default list includes `None` and
-  every supported algorithm; narrowing it to what your issuer actually signs with is what stops
-  algorithm-substitution attacks.
+- **Always constrain `SetExpectedAlgorithms`.** The builder's default list holds every supported
+  signing algorithm (`none` excluded); narrowing it to what your issuer actually signs with is what
+  stops algorithm-substitution attacks. Never let it name an `HS*` algorithm when the key is an RSA
+  or EC public key. The example lists `RS256` and `ES256` because the set holds keys of both types:
+  both are asymmetric, and a key of one type cannot verify the other. A set that also holds `oct`
+  keys needs the allowlist built from the selected key (`LKey.Kty`), not one fixed list.
 - Step 3 is optional but cheap: it rejects a token that claims `HS256` while the JWKS entry says
   `RS256`.
 - `LContext.GetClaims` is valid only inside the `try` block — the claims are owned by the context.

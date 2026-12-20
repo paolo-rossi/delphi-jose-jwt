@@ -301,7 +301,9 @@ public key the library can verify with. That is a backstop, not the control: it 
 with every other key check by `SetSkipVerificationKeyValidation` / `TJWS.SkipKeyValidation`, and it
 cannot help when both the expected and the substituted algorithm are asymmetric. The algorithm
 allowlist is what you rely on, so always call `SetExpectedAlgorithms`: the default list accepts
-both `HS*` and the asymmetric algorithms.
+both `HS*` and the asymmetric algorithms. List one family, the one of your key: `HS*` for a secret,
+`RS*`/`PS*` for an RSA key, the `ES*` of the curve for an EC key. `TJOSE.Verify` has no allowlist
+at all, so use the consumer for tokens that come from outside your process.
 
 **Threading model.** Signing and verifying are safe to do from several threads at once: the
 algorithm registry is built during unit initialization and only read afterwards, the lazy OpenSSL
@@ -728,7 +730,9 @@ Unpacking and verifying tokens is simple.
 
 #### Using TJOSE utility class
 
-You have to pass the key and the token compact format to the `TJOSE.Verify` class function
+You have to pass the key and the token compact format to the `TJOSE.Verify` class function.
+It checks the signature only, with the algorithm the token names: for tokens you receive from
+outside, use the [consumer](#unpacking-and-token-validation) with `SetExpectedAlgorithms`.
 
 ```delphi
 var

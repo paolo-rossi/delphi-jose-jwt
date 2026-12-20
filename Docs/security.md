@@ -22,7 +22,8 @@ practices of [RFC 8725](https://tools.ietf.org/html/rfc8725).
 For every service that accepts tokens:
 
 - [ ] Incoming tokens are validated with `TJOSEConsumerBuilder`, not with `TJOSE.Verify` alone
-- [ ] `SetExpectedAlgorithms` lists exactly the algorithms you issue
+- [ ] `SetExpectedAlgorithms` lists exactly the algorithms you issue, all of the family of the
+      verification key (never `HS*` together with `RS*`, `PS*` or `ES*`)
 - [ ] `exp` is required (`SetRequireExpirationTime`) and token lifetimes are short
 - [ ] The issuer is checked (`SetExpectedIssuer`)
 - [ ] The audience is checked (`SetExpectedAudience`), so a token for another service is refused
@@ -90,6 +91,19 @@ control is the allowlist:
 ```delphi
 .SetExpectedAlgorithms([TJOSEAlgorithmId.RS256])
 ```
+
+**List one family, the one of the key.** The allowlist protects you only if it cannot name an
+algorithm that uses the verification key in another way. Use one consumer per key type:
+
+| Verification key | Algorithms you may list |
+|---|---|
+| HMAC secret | `HS256`, `HS384`, `HS512` |
+| RSA public key | `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512` |
+| EC public key | the one `ES*` of its curve: `ES256` (P-256), `ES384` (P-384), `ES512` (P-521), `ES256K` (secp256k1) |
+
+A list such as `[HS256, RS256]` with an RSA public key brings the substitution attack back, held off
+only by the PEM check above. If you accept tokens from issuers with different key types, select the
+key first (by `kid`, see [Keys](#keys)) and build the allowlist from that key, not from the token.
 
 With no allowlist, the consumer accepts every supported signing algorithm. For JWE the allowlists
 (`SetExpectedKeyManagementAlgorithms`, `SetExpectedEncryptionAlgorithms`) start **empty**: no
