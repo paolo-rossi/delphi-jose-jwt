@@ -38,6 +38,14 @@ type
 
     class function VerifyPublicKey(const AKey: TBytes): Boolean;
     class function VerifyPrivateKey(const AKey: TBytes): Boolean;
+
+    /// <summary>
+    ///   Reads the components of AKey (a PEM public or private key, or an X.509 certificate carrying
+    ///   the public one) into AMaterial. Returns False, leaving AMaterial empty, when the registered
+    ///   stack has no EC key-material capability (TJOSEProviders.ECKeyMaterial is optional). Raises
+    ///   whatever the provider raises for an unreadable key or a curve JOSE does not support
+    /// </summary>
+    class function ReadKeyMaterial(const AKey: TBytes; out AMaterial: TJOSEECKeyMaterial): Boolean;
   end;
 
 {$ENDIF}
@@ -50,6 +58,25 @@ uses
   JOSE.Providers;
 
 { TECDSA }
+
+class function TECDSA.ReadKeyMaterial(const AKey: TBytes; out AMaterial: TJOSEECKeyMaterial): Boolean;
+const
+  PEM_CERTIFICATE_MARKER = '-----BEGIN CERTIFICATE-----';
+var
+  LKey: TBytes;
+begin
+  AMaterial := Default(TJOSEECKeyMaterial);
+  if not TJOSEProviders.HasECKeyMaterial then
+    Exit(False);
+
+  if Pos(PEM_CERTIFICATE_MARKER, TEncoding.ANSI.GetString(AKey)) > 0 then
+    LKey := TJOSEProviders.Certificate.PublicKeyFromCertificate(AKey)
+  else
+    LKey := AKey;
+
+  AMaterial := TJOSEProviders.ECKeyMaterial.ImportPEM(LKey);
+  Result := True;
+end;
 
 class function TECDSA.Sign(const AInput, APrivateKey: TBytes; AAlg: TECDSAAlgorithm): TBytes;
 begin

@@ -86,6 +86,7 @@ type
     function HashFromBytes(const AInput: TBytes; AAlg: TECDSAAlgorithm): TBytes;
     function Sig2OctetSequence(ASignature: PECDSA_SIG; AAlg: TECDSAAlgorithm): TBytes;
     function OctetSequence2Sig(const ASignature: TBytes; AAlg: TECDSAAlgorithm): PECDSA_SIG;
+    procedure CheckKeyCurve(AECKey: PEC_KEY; AAlg: TECDSAAlgorithm);
   public
     constructor Create(const ACertificate: IJOSECertificateProvider);
     function Sign(const AInput, APrivateKey: TBytes; AAlg: TECDSAAlgorithm): TBytes;
@@ -224,6 +225,9 @@ resourcestring
   SJOSEECDSALoadPublicKeyError = '[ECDSA] Unable to load public key: %s';
   SJOSEECDSAKeyError = '[ECDSA] Error getting EC Key: %s';
   SJOSEECDSASignFailed = '[ECDSA] Digest signing failed: %s';
+  SJOSEECDSACurveMismatch = '[ECDSA] EC key curve does not match the selected JOSE algorithm';
+  SJOSEECDSACurveUnavailable = '[ECDSA] The OpenSSL library cannot report the curve of an EC key';
+  SJOSEECDSAComponentTooLong = '[ECDSA] Signature component longer than the algorithm allows';
   SJOSEJWKMissingKeyComponent = '[JWK] Missing required key component';
   SJOSEJWKBignumConversionError = '[JWK] Unable to convert key component to BIGNUM';
   SJOSEJWKECNoGroup = '[JWK] EC key has no group/curve';
@@ -768,6 +772,28 @@ begin
   end;
 end;
 
+procedure TDefaultECDSAProvider.CheckKeyCurve(AECKey: PEC_KEY; AAlg: TECDSAAlgorithm);
+var
+  LExpected: Integer;
+begin
+  // Refused rather than skipped when the curve cannot be read: Sig2OctetSequence sizes R||S from
+  // the algorithm, and a key on a larger curve would not fit it
+  if not JoseSSL.EnsureECKeySupport then
+    raise ESignException.Create(SJOSEECDSACurveUnavailable);
+
+  case AAlg of
+    TECDSAAlgorithm.ES256:  LExpected := JoseSSL.NID_X9_62_prime256v1;
+    TECDSAAlgorithm.ES256K: LExpected := JoseSSL.NID_secp256k1;
+    TECDSAAlgorithm.ES384:  LExpected := JoseSSL.NID_secp384r1;
+    TECDSAAlgorithm.ES512:  LExpected := JoseSSL.NID_secp521r1;
+  else
+    raise ESignException.Create(SJOSEECDSAUnsupportedAlgorithm);
+  end;
+
+  if JoseSSL.EC_GROUP_get_curve_name(JoseSSL.EC_KEY_get0_group(AECKey)) <> LExpected then
+    raise ESignException.Create(SJOSEECDSACurveMismatch);
+end;
+
 function TDefaultECDSAProvider.InternalVerify(const AInput, ASignature: TBytes; APublicKey: PEVP_PKEY; AAlg: TECDSAAlgorithm): Boolean;
 var
   LECKey: PEC_KEY;
@@ -778,6 +804,7 @@ begin
   if LECKey = nil then
     raise Exception.Create(SJOSEECDSAMemoryError);
   try
+    CheckKeyCurve(LECKey, AAlg);
     LSig := OctetSequence2Sig(ASignature, AAlg);
     try
       LShaHash := HashFromBytes(AInput, AAlg);
@@ -852,6 +879,7 @@ begin
   if LECKey = nil then
     raise ESignException.CreateFmt(SJOSEECDSAKeyError, [JoseSSL.GetLastError]);
   try
+    CheckKeyCurve(LECKey, AAlg);
     LShaHash := HashFromBytes(AInput, AAlg);
 
     LSig := JoseSSL.ECDSA_do_sign(@LShaHash[0], Length(LShaHash), LECKey);
@@ -888,6 +916,12 @@ begin
 
   LRLength := JoseSSL.BN_num_bytes(ASignature.r);
   LSLength := JoseSSL.BN_num_bytes(ASignature.s);
+
+  // Each component is written right-aligned in its half: a longer one would land before the
+  // buffer, or across the other half. CheckKeyCurve already prevents it; this keeps the write in
+  // bounds whatever the caller did
+  if (LSigLength = 0) or (LRLength > LSigLength div 2) or (LSLength > LSigLength div 2) then
+    raise ESignException.Create(SJOSEECDSAComponentTooLong);
 
   SetLength(Result, LSigLength);
   FillChar(Result[0], LSigLength, #0);

@@ -22,6 +22,7 @@ uses
   JOSE.Core.JWA,
   JOSE.Signing.Base,
   JOSE.Signing.ECDSA,
+  JOSE.Crypto.Algorithms,
   JOSE.Encoding.Base64,
 
   JOSE.Tests.Classes;
@@ -50,6 +51,7 @@ type
   private
     FKeys: TKeyPair;
     procedure LoadKeys(AAlg: TJOSEAlgorithmId);
+    function KeyFile(AKeyAlg: TJOSEAlgorithmId; APrivate: Boolean): TBytes;
   public
     [Setup]
     procedure Setup;
@@ -95,6 +97,32 @@ type
     // armour (the RSA unit covers each prefix shape)
     [Test]
     procedure TestPrefixedECPublicKeyIsRejectedAsHmacSecret;
+
+    // RFC 7518 par. 3.4 (and RFC 8812 for ES256K) defines each algorithm on one curve. A larger
+    // curve used to overflow the R||S buffer while signing on the OpenSSL stacks. SkipKeyValidation
+    // is set: the check must hold even then
+    [Test]
+    [TestCase('ES256 with P-384',      'ES256,ES384')]
+    [TestCase('ES256 with P-521',      'ES256,ES512')]
+    [TestCase('ES256 with secp256k1',  'ES256,ES256K')]
+    [TestCase('ES256K with P-256',     'ES256K,ES256')]
+    [TestCase('ES384 with P-256',      'ES384,ES256')]
+    [TestCase('ES384 with P-521',      'ES384,ES512')]
+    [TestCase('ES512 with P-384',      'ES512,ES384')]
+    procedure TestSigningWithAKeyOnTheWrongCurveIsRejected(AAlg, AKeyAlg: TJOSEAlgorithmId);
+
+    // Same signature width on both curves, so only the curve check can refuse it
+    [Test]
+    [TestCase('ES256 token, secp256k1 key', 'ES256,ES256K')]
+    [TestCase('ES256K token, P-256 key',    'ES256K,ES256')]
+    procedure TestVerifyingWithAKeyOnTheWrongCurveIsRejected(AAlg, AKeyAlg: TJOSEAlgorithmId);
+
+    // The provider's own guard, below the JOSE layer: it must refuse, never write outside R||S
+    [Test]
+    [TestCase('ES256 with P-384', 'ES256,ES384')]
+    [TestCase('ES256 with P-521', 'ES256,ES512')]
+    [TestCase('ES384 with P-521', 'ES384,ES512')]
+    procedure TestProviderRefusesToSignWithAKeyOnTheWrongCurve(AAlg, AKeyAlg: TJOSEAlgorithmId);
   end;
 
 implementation
@@ -103,6 +131,17 @@ uses
   System.DateUtils, System.IOUtils,
   JOSE.Hashing.HMAC,
   JOSE.Tests.Utils;
+
+function CurveName(AAlg: TJOSEAlgorithmId): string;
+begin
+  case AAlg of
+    TJOSEAlgorithmId.ES256K: Result := 'secp256k1';
+    TJOSEAlgorithmId.ES384: Result := 'P-384';
+    TJOSEAlgorithmId.ES512: Result := 'P-521';
+  else
+    Result := 'P-256';
+  end;
+end;
 
 procedure TTestJWA.TestPrefixedECPublicKeyIsRejectedAsHmacSecret;
 var
@@ -143,6 +182,102 @@ begin
   finally
     LToken.Free;
   end;
+end;
+
+function TTestJWA.KeyFile(AKeyAlg: TJOSEAlgorithmId; APrivate: Boolean): TBytes;
+const
+  SUFFIX: array [Boolean] of string = ('-public.pem', '-private.pem');
+begin
+  Result := TFile.ReadAllBytes(TPath.Combine(FKeysPath, LowerCase(AKeyAlg.AsString) + SUFFIX[APrivate]));
+end;
+
+procedure TTestJWA.TestSigningWithAKeyOnTheWrongCurveIsRejected(AAlg, AKeyAlg: TJOSEAlgorithmId);
+var
+  LToken: TJWT;
+  LSigner: TJWS;
+begin
+  LToken := TJWT.Create;
+  try
+    LSigner := TJWS.Create(LToken);
+    try
+      LSigner.SetKey(KeyFile(AKeyAlg, True));
+      LSigner.SetHeaderAlgorithm(AAlg);
+      LSigner.SkipKeyValidation := True;
+
+      Assert.WillRaiseWithMessage(
+        procedure begin LSigner.Sign end,
+        EJOSEException, Format('%s requires a key on the %s curve (RFC 7518 par. 3.4), got a %s key',
+          [AAlg.AsString, CurveName(AAlg), CurveName(AKeyAlg)]));
+    finally
+      LSigner.Free;
+    end;
+  finally
+    LToken.Free;
+  end;
+end;
+
+procedure TTestJWA.TestVerifyingWithAKeyOnTheWrongCurveIsRejected(AAlg, AKeyAlg: TJOSEAlgorithmId);
+var
+  LToken: TJWT;
+  LSigner: TJWS;
+  LSigned: TJOSEBytes;
+begin
+  // A genuine token of the key's own algorithm, with its header relabelled: the width still fits
+  LToken := TJWT.Create;
+  try
+    LSigner := TJWS.Create(LToken);
+    try
+      LSigner.SetKey(KeyFile(AKeyAlg, True));
+      LSigner.SetHeaderAlgorithm(AKeyAlg);
+      LSigner.Sign;
+      LSigned := LSigner.Signature;
+    finally
+      LSigner.Free;
+    end;
+  finally
+    LToken.Free;
+  end;
+
+  LToken := TJWT.Create;
+  try
+    LSigner := TJWS.Create(LToken);
+    try
+      LSigner.SetKey(KeyFile(AKeyAlg, False));
+      LSigner.SkipKeyValidation := True;
+      LSigner.CompactToken := TBase64.URLEncode('{"alg":"' + AAlg.AsString + '"}') + '.' +
+        TBase64.URLEncode('{"sub":"alice"}') + '.' + LSigned;
+
+      Assert.WillRaiseWithMessage(
+        procedure begin LSigner.VerifySignature end,
+        EJOSEException, Format('%s requires a key on the %s curve (RFC 7518 par. 3.4), got a %s key',
+          [AAlg.AsString, CurveName(AAlg), CurveName(AKeyAlg)]));
+      Assert.IsFalse(LToken.Verified, 'A token refused for its key''s curve must not be marked as verified');
+    finally
+      LSigner.Free;
+    end;
+  finally
+    LToken.Free;
+  end;
+end;
+
+procedure TTestJWA.TestProviderRefusesToSignWithAKeyOnTheWrongCurve(AAlg, AKeyAlg: TJOSEAlgorithmId);
+var
+  LAlg: TECDSAAlgorithm;
+  LKey, LSignature: TBytes;
+  LRaised: Boolean;
+begin
+  LAlg.FromString(AAlg.AsString);
+  LKey := KeyFile(AKeyAlg, True);
+
+  // Any exception will do: what matters is that no signature comes back
+  LRaised := False;
+  try
+    LSignature := TECDSA.Sign(TEncoding.ASCII.GetBytes('input'), LKey, LAlg);
+  except
+    LRaised := True;
+  end;
+
+  Assert.IsTrue(LRaised, 'The provider must refuse a key on another curve than the algorithm''s');
 end;
 
 procedure TTestJWA.LoadKeys(AAlg: TJOSEAlgorithmId);

@@ -114,6 +114,10 @@ type
     class function HasRSAKeyMaterial: Boolean; static;
     /// <summary>Optional capability: raw EC key import/export (JWK PEM support). See <c>RSAKeyMaterial</c>.</summary>
     class property ECKeyMaterial: IJOSEECKeyMaterialProvider read GetECKeyMaterial write SetECKeyMaterial;
+    /// <summary>
+    ///   True when the registered stack provides EC key import/export. Never raises
+    /// </summary>
+    class function HasECKeyMaterial: Boolean; static;
     /// <summary>Optional capability: RSAES-OAEP, for JWE key management. See <c>AESGCM</c>.</summary>
     class property RSAEncryption: IJOSERSAEncryptionProvider read GetRSAEncryption write SetRSAEncryption;
     /// <summary>True when the registered stack provides RSAES-OAEP. Never raises</summary>
@@ -346,6 +350,11 @@ end;
 class function TJOSEProviders.HasRSAKeyMaterial: Boolean;
 begin
   Result := FRSAKeyMaterial <> nil;
+end;
+
+class function TJOSEProviders.HasECKeyMaterial: Boolean;
+begin
+  Result := FECKeyMaterial <> nil;
 end;
 
 {$ENDIF}

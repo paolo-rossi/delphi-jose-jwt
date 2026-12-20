@@ -21,6 +21,7 @@ uses
   JOSE.Core.JWT,
   JOSE.Core.JWS,
   JOSE.Encoding.Base64,
+  JOSE.Hashing.HMAC,
 
   JOSE.Tests.Classes;
 
@@ -118,9 +119,34 @@ type
     procedure TestSegmentWithLineBreakIsRejected;
     [Test]
     procedure TestNonCanonicalTrailingBitsAreRejected;
+
+    // RFC 7515 par. 4.1.11: "crit" names extensions the recipient must understand, and this
+    // library understands none. The signature is genuine, so only "crit" can make it fail
+    [Test]
+    [TestCase('b64',   '{"alg":"HS256","crit":["b64"],"b64":false}', '|')]
+    [TestCase('exp',   '{"alg":"HS256","crit":["exp"],"exp":1}', '|')]
+    [TestCase('Empty', '{"alg":"HS256","crit":[]}', '|')]
+    procedure TestCriticalHeaderIsRejected(const AHeader: string);
   end;
 
 implementation
+
+procedure TTestJWS.TestCriticalHeaderIsRejected(const AHeader: string);
+var
+  LSigningInput: TJOSEBytes;
+  LSignature: TBytes;
+begin
+  LSigningInput := Segment(AHeader) + '.' + Segment('{"sub":"alice"}');
+  LSignature := THMAC.Sign(LSigningInput.AsBytes, TJOSEBytes(SECRET).AsBytes, THMACAlgorithm.SHA256);
+
+  FJWS.SetKey(SECRET);
+  FJWS.CompactToken := LSigningInput + '.' + TBase64.URLEncode(LSignature);
+
+  Assert.WillRaiseWithMessage(
+    procedure begin FJWS.VerifySignature end,
+    EJOSEException, 'The JWS header has a "crit" member: critical extensions are not supported');
+  Assert.IsFalse(FJWT.Verified, 'A token refused for "crit" must not be marked as verified');
+end;
 
 function TTestJWS.Segment(const AJSON: string): string;
 begin

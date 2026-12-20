@@ -320,6 +320,7 @@ resourcestring
   SJOSERSAKeyTooSmall = 'RSA signing keys must be at least %d bits (RFC 7518 par. 3.3 and 3.5), got %d';
   SJOSERSAKeyBadExponent = 'The RSA key has an invalid public exponent (it must be odd, at least 3 and smaller than the modulus)';
   SJOSERSASignatureLength = '%s requires a signature as long as the key modulus, %d bytes (RFC 8017 par. 8.1.2 and 8.2.2), got %d bytes';
+  SJOSEECDSAKeyCurve = '%s requires a key on the %s curve (RFC 7518 par. 3.4), got a %s key';
 
 const
   // RFC 7518 par. 3.3 (RS*) and 3.5 (PS*)
@@ -481,6 +482,45 @@ begin
   Result := TRSA.Verify(AInput, LDecodedSignature, AKey, FRSAAlgorithm);
 end;
 
+const
+  EC_CURVE_NAMES: array [TECCurve] of string = ('P-256', 'P-384', 'P-521', 'secp256k1');
+
+/// <summary>
+///   The curve RFC 7518 par. 3.4 and RFC 8812 par. 3.2 tie to each ES* algorithm
+/// </summary>
+function ExpectedECCurve(AAlg: TECDSAAlgorithm): TECCurve;
+begin
+  case AAlg of
+    TECDSAAlgorithm.ES256K: Result := TECCurve.secp256k1;
+    TECDSAAlgorithm.ES384: Result := TECCurve.P384;
+    TECDSAAlgorithm.ES512: Result := TECCurve.P521;
+  else
+    Result := TECCurve.P256;
+  end;
+end;
+
+/// <summary>
+///   Refuses a key whose curve is not the one AAlg is defined on. Checked when the stack can read
+///   the key's components (TJOSEProviders.ECKeyMaterial, which every built-in stack registers); an
+///   unreadable key, or a curve JOSE does not support, is left to the provider, which then fails
+///   on its own
+/// </summary>
+procedure CheckECDSAKeyCurve(const AKey: TJOSEBytes; AAlgorithmId: TJOSEAlgorithmId; AAlg: TECDSAAlgorithm);
+var
+  LMaterial: TJOSEECKeyMaterial;
+begin
+  try
+    if not TECDSA.ReadKeyMaterial(AKey.AsBytes, LMaterial) then
+      Exit;
+  except
+    Exit;
+  end;
+
+  if LMaterial.Curve <> ExpectedECCurve(AAlg) then
+    raise EJOSEException.CreateFmt(SJOSEECDSAKeyCurve,
+      [AAlgorithmId.AsString, EC_CURVE_NAMES[ExpectedECCurve(AAlg)], EC_CURVE_NAMES[LMaterial.Curve]]);
+end;
+
 { TECDSAUsingSHAAlgorithm }
 
 constructor TECDSAUsingSHAAlgorithm.Create(const AAlgorithmId: TJOSEAlgorithmId; AKeyMinLength: Integer);
@@ -522,6 +562,10 @@ function TECDSAUsingSHAAlgorithm.Sign(const AKey, AInput: TJOSEBytes): TJOSEByte
 var
   LSign: TJOSEBytes;
 begin
+  // Checked here rather than in ValidateSigningKey, so that SkipKeyValidation cannot turn it off:
+  // a key on a larger curve would not even fit the R||S width the algorithm fixes
+  CheckECDSAKeyCurve(AKey, FAlgorithmIdentifier, FECDSAAlgorithm);
+
   LSign := TECDSA.Sign(AInput, AKey, FECDSAAlgorithm);
   Result := TBase64.URLEncode(LSign.AsBytes);
 end;
@@ -560,6 +604,10 @@ begin
   if LDecodedSignature.Size <> FECDSAAlgorithm.SignatureLength then
     raise EJOSEException.CreateFmt(SJOSEECDSASignatureLength,
       [FECDSAAlgorithm.ToString, FECDSAAlgorithm.SignatureLength, LDecodedSignature.Size]);
+
+  // RFC 7518 par. 3.4 defines each ES* algorithm on one curve. Checked here, like the width, so
+  // that it holds for every provider stack and reports the same error on each
+  CheckECDSAKeyCurve(AKey, FAlgorithmIdentifier, FECDSAAlgorithm);
 
   Result := TECDSA.Verify(AInput, LDecodedSignature, AKey, FECDSAAlgorithm);
 end;

@@ -76,6 +76,7 @@ type
     function HashFromBytes(const AInput: TBytes; AAlg: TECDSAAlgorithm): TBytes;
     function Sig2OctetSequence(ASignature: Pointer; AAlg: TECDSAAlgorithm): TBytes;
     function OctetSequence2Sig(const ASignature: TBytes; AAlg: TECDSAAlgorithm): Pointer;
+    procedure CheckKeyCurve(AECKey: Pointer; AAlg: TECDSAAlgorithm);
   public
     constructor Create(const ACertificate: IJOSECertificateProvider);
     function Sign(const AInput, APrivateKey: TBytes; AAlg: TECDSAAlgorithm): TBytes;
@@ -185,6 +186,8 @@ resourcestring
   SJOSETaurusTLSECDSALoadPublicKeyError = '[ECDSA] Unable to load public key';
   SJOSETaurusTLSECDSAKeyError = '[ECDSA] Error getting EC Key';
   SJOSETaurusTLSECDSASignFailed = '[ECDSA] Digest signing failed';
+  SJOSETaurusTLSECDSACurveMismatch = '[ECDSA] EC key curve does not match the selected JOSE algorithm';
+  SJOSETaurusTLSECDSAComponentTooLong = '[ECDSA] Signature component longer than the algorithm allows';
   SJOSETaurusTLSJWKMissingKeyComponent = '[JWK] Missing required key component';
   SJOSETaurusTLSJWKBignumConversionError = '[JWK] Unable to convert key component to BIGNUM';
   SJOSETaurusTLSJWKECNoGroup = '[JWK] EC key has no group/curve';
@@ -809,11 +812,34 @@ begin
   LRLength := TaurusBNNumBytes(LR);
   LSLength := TaurusBNNumBytes(LS);
 
+  // Each component is written right-aligned in its half: a longer one would land before the
+  // buffer, or across the other half. CheckKeyCurve already prevents it; this keeps the write in
+  // bounds whatever the caller did
+  if (LSigLength = 0) or (LRLength > LSigLength div 2) or (LSLength > LSigLength div 2) then
+    raise ESignException.Create(SJOSETaurusTLSECDSAComponentTooLong);
+
   SetLength(Result, LSigLength);
   FillChar(Result[0], LSigLength, #0);
 
   BN_bn2bin(LR, PByte(@Result[(LSigLength div 2) - LRLength]));
   BN_bn2bin(LS, PByte(@Result[LSigLength - LSLength]));
+end;
+
+procedure TTaurusTLSECDSAProvider.CheckKeyCurve(AECKey: Pointer; AAlg: TECDSAAlgorithm);
+var
+  LExpected: Integer;
+begin
+  case AAlg of
+    TECDSAAlgorithm.ES256:  LExpected := NID_X9_62_prime256v1;
+    TECDSAAlgorithm.ES256K: LExpected := NID_secp256k1;
+    TECDSAAlgorithm.ES384:  LExpected := NID_secp384r1;
+    TECDSAAlgorithm.ES512:  LExpected := NID_secp521r1;
+  else
+    raise ESignException.Create(SJOSETaurusTLSECDSAUnsupportedAlgorithm);
+  end;
+
+  if EC_GROUP_get_curve_name(EC_KEY_get0_group(AECKey)) <> LExpected then
+    raise ESignException.Create(SJOSETaurusTLSECDSACurveMismatch);
 end;
 
 function TTaurusTLSECDSAProvider.InternalSign(const AInput: TBytes; AKey: Pointer; AAlg: TECDSAAlgorithm): TBytes;
@@ -827,6 +853,7 @@ begin
   if LECKey = nil then
     raise ESignException.Create(SJOSETaurusTLSECDSAKeyError);
   try
+    CheckKeyCurve(LECKey, AAlg);
     LShaHash := HashFromBytes(AInput, AAlg);
 
     LSig := ECDSA_do_sign(@LShaHash[0], Length(LShaHash), LECKey);
@@ -852,6 +879,7 @@ begin
   if LECKey = nil then
     raise ESignException.Create(SJOSETaurusTLSECDSAKeyError);
   try
+    CheckKeyCurve(LECKey, AAlg);
     LSig := OctetSequence2Sig(ASignature, AAlg);
     try
       LShaHash := HashFromBytes(AInput, AAlg);

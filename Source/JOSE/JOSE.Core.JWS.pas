@@ -106,6 +106,7 @@ resourcestring
   SJOSECompactSerializationEmpty = 'The JWS Compact Serialization is empty';
   SJOSECompactSerializationPartCount = 'A JWS Compact Serialization must have %d parts';
   SJOSEKeyRequired = 'A key is required to sign or verify the token';
+  SJOSEJWSCriticalNotSupported = 'The JWS header has a "crit" member: critical extensions are not supported';
 
 class function TJWS.CheckCompactToken(const AValue: TJOSEBytes): Boolean;
 var
@@ -322,6 +323,12 @@ var
   LAlgId: TJOSEAlgorithmId;
   LAlg: IJOSESigningAlgorithm;
 begin
+  // RFC 7515 par. 4.1.11: a recipient must refuse a token whose "crit" names an extension it does
+  // not understand, and this library understands none. Ignoring it would accept, for instance, an
+  // unencoded payload ("b64": false, RFC 7797) as if it were the usual base64url one
+  if Assigned(FToken.Header.JSON.GetValue(THeaderNames.CRITICAL)) then
+    raise EJOSEException.Create(SJOSEJWSCriticalNotSupported);
+
   LAlgId.AsString := FToken.Header.Algorithm;
   LAlg := GetAlgorithm(LAlgId);
 
