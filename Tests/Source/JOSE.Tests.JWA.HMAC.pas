@@ -47,13 +47,28 @@ type
     [TestCase('TestHMACVerify512', 'HS512,eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzUxMiJ9,wSSOeaU_UlEhOiGksvDZaKdcIJBBDD_cEj_pLhTdW5VK-XeZL5L1LxgJyOArMAOZBaPe-iwKW6UFLy3YlTQr_A')]
     procedure TestHMACVerify(AAlg: TJOSEAlgorithmId; const AHeader, ASignature: string);
 
+    [Test]
+    procedure TestUnknownHMACAlgorithmRaises;
   end;
 
 implementation
 
 uses
   System.IOUtils, System.DateUtils,
+  JOSE.Providers.Interfaces,
   JOSE.Tests.Utils;
+
+procedure TTestHMAC.TestUnknownHMACAlgorithmRaises;
+begin
+  // No token reaches the provider with such a value, but if one did the Default stack used to fall back to SHA-256
+  // (and on pre-Seattle Delphi to dereference a nil signer) instead of refusing it
+  Assert.WillRaise(
+    procedure
+    begin
+      THMAC.Sign(TEncoding.ASCII.GetBytes(COMPACT_PAYLOAD), TEncoding.ASCII.GetBytes(SECRET), THMACAlgorithm(99));
+    end,
+    EJOSECryptoException);
+end;
 
 procedure TTestHMAC.Setup;
 begin

@@ -128,6 +128,7 @@ type
     fn_EC_KEY_set_private_key = 'EC_KEY_set_private_key';
     fn_EC_KEY_get0_public_key = 'EC_KEY_get0_public_key';
     fn_EC_KEY_set_public_key = 'EC_KEY_set_public_key';
+    fn_EC_KEY_check_key = 'EC_KEY_check_key';
     fn_EC_GROUP_new_by_curve_name = 'EC_GROUP_new_by_curve_name';
     fn_EC_GROUP_free = 'EC_GROUP_free';
     fn_EC_GROUP_get_curve_name = 'EC_GROUP_get_curve_name';
@@ -237,6 +238,7 @@ type
     EC_KEY_set_private_key: function(key: PEC_KEY; const prv: PBIGNUM): Integer cdecl;
     EC_KEY_get0_public_key: function(const key: PEC_KEY): PEC_POINT cdecl;
     EC_KEY_set_public_key: function(key: PEC_KEY; const pub: PEC_POINT): Integer cdecl;
+    EC_KEY_check_key: function(const key: PEC_KEY): Integer cdecl;
     EC_GROUP_new_by_curve_name: function(nid: Integer): PEC_GROUP cdecl;
     EC_GROUP_free: procedure(group: PEC_GROUP) cdecl;
     EC_GROUP_get_curve_name: function(const group: PEC_GROUP): Integer cdecl;
@@ -425,6 +427,8 @@ begin
   if not Assigned(EC_KEY_get0_public_key) then Inc(LErrors);
   @EC_KEY_set_public_key := LoadFunctionCLib(fn_EC_KEY_set_public_key, False);
   if not Assigned(EC_KEY_set_public_key) then Inc(LErrors);
+  @EC_KEY_check_key := LoadFunctionCLib(fn_EC_KEY_check_key, False);
+  if not Assigned(EC_KEY_check_key) then Inc(LErrors);
   @EC_GROUP_new_by_curve_name := LoadFunctionCLib(fn_EC_GROUP_new_by_curve_name, False);
   if not Assigned(EC_GROUP_new_by_curve_name) then Inc(LErrors);
   @EC_GROUP_free := LoadFunctionCLib(fn_EC_GROUP_free, False);
@@ -672,6 +676,7 @@ begin
   @EC_KEY_set_private_key := nil;
   @EC_KEY_get0_public_key := nil;
   @EC_KEY_set_public_key := nil;
+  @EC_KEY_check_key := nil;
   @EC_GROUP_new_by_curve_name := nil;
   @EC_GROUP_free := nil;
   @EC_GROUP_get_curve_name := nil;

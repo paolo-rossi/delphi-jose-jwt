@@ -136,6 +136,15 @@ begin
 
 From then on, no OpenSSL DLL is loaded for any JOSE operation.
 
+**Leave CryptoLib's strict PKCS#1 checks on.** `TCryptoLibConfig.Pkcs1.StrictDigestInfo` makes an
+`RS256`/`RS384`/`RS512` signature verify only when its DigestInfo is exactly the one RFC 8017
+prescribes. It is on by default and the library never changes it, but it is a process-wide
+setting: if your application, or another library in it, sets it to `False`, every `RS*`
+verification accepts a second encoding of the same signature too. Variant encodings are what
+signature forgeries against PKCS#1 v1.5 have historically exploited. `StrictLength`, its
+companion, only applies to PKCS#1 v1.5 *encryption*, which JOSE does not use (`RSA1_5` is not
+implemented).
+
 ---
 
 ## Switching stacks

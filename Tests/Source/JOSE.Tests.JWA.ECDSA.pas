@@ -123,6 +123,10 @@ type
     [TestCase('ES256 with P-521', 'ES256,ES512')]
     [TestCase('ES384 with P-521', 'ES384,ES512')]
     procedure TestProviderRefusesToSignWithAKeyOnTheWrongCurve(AAlg, AKeyAlg: TJOSEAlgorithmId);
+
+    // The OpenSSL providers used to read AKey[0] of an empty key: nil with range checks off, ERangeError with them on
+    [Test]
+    procedure TestProviderRefusesAnEmptyKey;
   end;
 
 implementation
@@ -130,7 +134,34 @@ implementation
 uses
   System.DateUtils, System.IOUtils,
   JOSE.Hashing.HMAC,
+  JOSE.Providers,
   JOSE.Tests.Utils;
+
+procedure TTestJWA.TestProviderRefusesAnEmptyKey;
+var
+  LInput: TBytes;
+  LVerified: Boolean;
+begin
+  LInput := TEncoding.ASCII.GetBytes('input');
+
+  Assert.IsNotNull(TTestUtils.RaisedClass(
+    procedure
+    begin
+      TJOSEProviders.ECDSA.Sign(LInput, [], TECDSAAlgorithm.ES256);
+    end), 'Signing with an empty key must raise');
+
+  // The OpenSSL stacks raise, CryptoLib answers False: either is a refusal
+  LVerified := False;
+  TTestUtils.RaisedClass(
+    procedure
+    begin
+      LVerified := TJOSEProviders.ECDSA.Verify(LInput, LInput, [], TECDSAAlgorithm.ES256);
+    end);
+  Assert.IsFalse(LVerified, 'Verifying with an empty key must not succeed');
+
+  Assert.IsFalse(TJOSEProviders.ECDSA.VerifyPrivateKey([]), 'An empty private key is not valid');
+  Assert.IsFalse(TJOSEProviders.ECDSA.VerifyPublicKey([]), 'An empty public key is not valid');
+end;
 
 function CurveName(AAlg: TJOSEAlgorithmId): string;
 begin

@@ -162,6 +162,11 @@ type
     procedure TestEC_LeadingZeroCoordinateKeepsItsPadding;
 
     [Test]
+    [TestCase('d of another key', 'D')]
+    [TestCase('y of another key, off the curve', 'Y')]
+    procedure TestEC_ToPEM_RejectsInconsistentKey(const AMember: string);
+
+    [Test]
     [TestCase('RSA', 'rsa')]
     [TestCase('ES256', 'es256')]
     [TestCase('ES256K', 'es256k')]
@@ -1154,6 +1159,39 @@ begin
   try
     Assert.AreEqual<Integer>(AComponentBytes, Length(LJWK.X.AsBytes), '[x] width, public PEM');
     Assert.AreEqual<Integer>(AComponentBytes, Length(LJWK.Y.AsBytes), '[y] width, public PEM');
+  finally
+    LJWK.Free;
+  end;
+end;
+
+procedure TTestJWK.TestEC_ToPEM_RejectsInconsistentKey(const AMember: string);
+var
+  LJWK, LOther: TJSONWebKey;
+begin
+  // Two different P-256 keys: one member of the second makes the first inconsistent. A d that is not the private key
+  // of (x, y) used to be written out as it was, giving a PEM that signs for another public key than the JWK publishes
+  LJWK := TJSONWebKey.FromPEM(TFile.ReadAllBytes(TPath.Combine(FKeysPath, 'es256-private.pem')));
+  try
+    LOther := TJSONWebKey.FromPEM(TFile.ReadAllBytes(TPath.Combine(FKeysPath, 'es256-leadzero-private.pem')));
+    try
+      if AMember = 'D' then
+        LJWK.D := LOther.D
+      else
+        LJWK.Y := LOther.Y;
+    finally
+      LOther.Free;
+    end;
+
+    Assert.WillRaise(
+      procedure
+      begin
+        LJWK.ToPEM(True);
+      end,
+      ESignException, 'An inconsistent EC key must not be exported');
+
+    // The public half alone is still a valid key when only d is wrong
+    if AMember = 'D' then
+      Assert.IsFalse(LJWK.ToPEM(False).IsEmpty, 'The public key alone should still export');
   finally
     LJWK.Free;
   end;

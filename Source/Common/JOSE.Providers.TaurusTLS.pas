@@ -197,6 +197,7 @@ resourcestring
   SJOSETaurusTLSJWKECInvalidPublicPoint = '[JWK] Invalid EC public point';
   SJOSETaurusTLSJWKECSetPublicKeyError = '[JWK] Unable to set the EC public key';
   SJOSETaurusTLSJWKECSetPrivateKeyError = '[JWK] Unable to set the EC private key';
+  SJOSETaurusTLSJWKECKeyCheckFailed = '[JWK] Invalid EC key: the point is not on the curve or does not match the private key';
   SJOSETaurusTLSJWKEmptyPEMData = '[JWK] Empty PEM data';
   SJOSETaurusTLSJWKUnrecognizedPEMFormat = '[JWK] Unable to parse PEM: unrecognized or unsupported key format';
   SJOSETaurusTLSJWKPEMContainsECNotRSA = '[JWK] PEM contains an EC key, not an RSA key';
@@ -615,9 +616,8 @@ function TTaurusTLSRSAProvider.LoadPrivateKey(const AKey: TBytes): Pointer;
 var
   LBio: PBIO;
 begin
-  LBio := BIO_new(BIO_s_mem);
+  LBio := NewBIOFromBytes(AKey);
   try
-    BIO_write(LBio, AKey[0], Length(AKey));
     Result := PEM_read_bio_RSAPrivateKey(LBio, nil, nil, nil);
     if Result = nil then
       raise ESignException.Create(SJOSETaurusTLSRSALoadPrivateKeyError);
@@ -631,10 +631,9 @@ var
   LBio: PBIO;
   LPem: TBytes;
 begin
-  LBio := BIO_new(BIO_s_mem);
+  LPem := TTaurusTLSPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
+  LBio := NewBIOFromBytes(LPem);
   try
-    LPem := TTaurusTLSPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
-    BIO_write(LBio, LPem[0], Length(LPem));
     if StartsWith(LPem, TTaurusTLSPem.PEM_PUBKEY_PKCS1) then
       Result := PEM_read_bio_RSAPublicKey(LBio, nil, nil, nil)
     else
@@ -696,9 +695,8 @@ var
 begin
   TTaurusTLSPem.LoadOpenSSL;
 
-  LBio := BIO_new(BIO_s_mem);
+  LBio := NewBIOFromBytes(AKey);
   try
-    BIO_write(LBio, AKey[0], Length(AKey));
     LRsa := PEM_read_bio_RSAPrivateKey(LBio, nil, nil, nil);
     Result := (LRsa <> nil);
     if Result then
@@ -716,10 +714,9 @@ var
 begin
   TTaurusTLSPem.LoadOpenSSL;
 
-  LBio := BIO_new(BIO_s_mem);
+  LPem := TTaurusTLSPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
+  LBio := NewBIOFromBytes(LPem);
   try
-    LPem := TTaurusTLSPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
-    BIO_write(LBio, LPem[0], Length(LPem));
     if StartsWith(LPem, TTaurusTLSPem.PEM_PUBKEY_PKCS1) then
       LRsa := PEM_read_bio_RSAPublicKey(LBio, nil, nil, nil)
     else
@@ -799,13 +796,13 @@ var
   LSigLength, LRLength, LSLength: Integer;
   LR, LS: PBIGNUM;
 begin
-  LSigLength := 0;
-
   case AAlg of
     ES256:  LSigLength := 32 * 2;
     ES256K: LSigLength := 32 * 2;
     ES384:  LSigLength := 48 * 2;
     ES512:  LSigLength := 66 * 2;
+  else
+    raise ESignException.Create(SJOSETaurusTLSECDSAUnsupportedAlgorithm);
   end;
 
   ECDSA_SIG_get0(ASignature, @LR, @LS);
@@ -898,9 +895,8 @@ var
 begin
   TTaurusTLSPem.LoadOpenSSL;
 
-  LBio := BIO_new(BIO_s_mem);
+  LBio := NewBIOFromBytes(AKey);
   try
-    BIO_write(LBio, AKey[0], Length(AKey));
     Result := PEM_read_bio_PrivateKey(LBio, nil, nil, nil);
     if Result = nil then
       raise ESignException.Create(SJOSETaurusTLSECDSALoadPrivateKeyError);
@@ -916,11 +912,9 @@ var
 begin
   TTaurusTLSPem.LoadOpenSSL;
 
-  LKeyBuffer := BIO_new(BIO_s_mem);
+  LPem := TTaurusTLSPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
+  LKeyBuffer := NewBIOFromBytes(LPem);
   try
-    LPem := TTaurusTLSPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
-    BIO_write(LKeyBuffer, LPem[0], Length(LPem));
-
     Result := PEM_read_bio_PUBKEY(LKeyBuffer, nil, nil, nil);
     if Result = nil then
       raise ESignException.Create(SJOSETaurusTLSECDSALoadPublicKeyError);
@@ -962,9 +956,8 @@ var
 begin
   TTaurusTLSPem.LoadOpenSSL;
 
-  LBio := BIO_new(BIO_s_mem);
+  LBio := NewBIOFromBytes(AKey);
   try
-    BIO_write(LBio, AKey[0], Length(AKey));
     LPrivKey := PEM_read_bio_PrivateKey(LBio, nil, nil, nil);
     Result := (LPrivKey <> nil);
     if Result then
@@ -982,10 +975,9 @@ var
 begin
   TTaurusTLSPem.LoadOpenSSL;
 
-  LBio := BIO_new(BIO_s_mem);
+  LPem := TTaurusTLSPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
+  LBio := NewBIOFromBytes(LPem);
   try
-    LPem := TTaurusTLSPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
-    BIO_write(LBio, LPem[0], Length(LPem));
     LKey := PEM_read_bio_PUBKEY(LBio, nil, nil, nil);
 
     Result := (LKey <> nil);
@@ -1269,6 +1261,11 @@ begin
           BN_free(LD);
         end;
       end;
+
+      // With a private key the point must equal d*G: nothing else checks it, and a mismatched d would sign for another
+      // public key. The check also covers the point being on the curve and of the group's order
+      if EC_KEY_check_key(Result) <> 1 then
+        raise ESignException.Create(SJOSETaurusTLSJWKECKeyCheckFailed);
     finally
       EC_POINT_free(LPoint);
       BN_CTX_free(LCtx);

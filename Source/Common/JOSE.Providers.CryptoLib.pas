@@ -235,6 +235,7 @@ resourcestring
   SJOSECryptoLibJWKUnsupportedECCurveOID = '[CryptoLib][JWK] Unsupported EC curve (OID %s)';
   SJOSECryptoLibJWKWritePEMError = '[CryptoLib][JWK] Unable to write the key PEM: %s';
   SJOSECryptoLibJWKInvalidKey = '[CryptoLib][JWK] Invalid key: %s';
+  SJOSECryptoLibJWKECKeyMismatch = '[CryptoLib][JWK] Invalid EC key: the point does not match the private key';
 
 { TJOSECryptoLibPem }
 
@@ -1057,6 +1058,7 @@ var
   LDomain: IECNamedDomainParameters;
   LPoint: IECPoint;
   LKey: IAsymmetricKeyParameter;
+  LEcPrivate: IECPrivateKeyParameters;
   LWritePrivate: Boolean;
 begin
   LWritePrivate := AIncludePrivate and AKeyMaterial.IsPrivate;
@@ -1075,7 +1077,13 @@ begin
       TJOSECryptoLibKeyMaterial.RequiredComponent(AKeyMaterial.Y, 'y'));
 
     if LWritePrivate then
-      LKey := TECPrivateKeyParameters.Create('EC', TJOSECryptoLibKeyMaterial.RequiredComponent(AKeyMaterial.D, 'd'), LOid)
+    begin
+      LEcPrivate := TECPrivateKeyParameters.Create('EC', TJOSECryptoLibKeyMaterial.RequiredComponent(AKeyMaterial.D, 'd'), LOid);
+      // The PEM carries only d, so a d that does not match x/y would silently become a key for another public point
+      if not TECKeyPairGenerator.GetCorrespondingPublicKey(LEcPrivate).Q.Normalize.Equals(LPoint.Normalize) then
+        raise ESignException.Create(SJOSECryptoLibJWKECKeyMismatch);
+      LKey := LEcPrivate;
+    end
     else
       LKey := TECPublicKeyParameters.Create('EC', LPoint, LOid);
   except

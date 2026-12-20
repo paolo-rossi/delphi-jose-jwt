@@ -198,6 +198,7 @@ resourcestring
   SJOSERSAExtractFromEVPError = '[RSA] Error extracting RSA key from EVP_PKEY';
   SJOSERSAUnsupportedAlgorithm = '[RSA] Unsupported signing algorithm!';
   SJOSERSASignFailed = '[RSA] Unable to sign RSA message digest';
+  SJOSEHMACUnsupportedAlgorithm = '[HMAC] Unsupported HMAC algorithm (%d)';
   SJOSERSAPSSUnavailable = '[RSA] The loaded OpenSSL library does not provide the RSASSA-PSS functions';
   SJOSEJWEUnavailable = '[OpenSSL] The loaded OpenSSL library does not provide the JWE functions: OpenSSL 1.0.2 or later is required';
   SJOSEGCMKeyLength = '[OpenSSL] AES-GCM key must be 16, 24 or 32 bytes, not %d';
@@ -237,6 +238,7 @@ resourcestring
   SJOSEJWKECInvalidPublicPoint = '[JWK] Invalid EC public point';
   SJOSEJWKECSetPublicKeyError = '[JWK] Unable to set the EC public key';
   SJOSEJWKECSetPrivateKeyError = '[JWK] Unable to set the EC private key';
+  SJOSEJWKECKeyCheckFailed = '[JWK] Invalid EC key: the point is not on the curve or does not match the private key';
   SJOSEJWKEmptyPEMData = '[JWK] Empty PEM data';
   SJOSEJWKUnrecognizedPEMFormat = '[JWK] Unable to parse PEM: unrecognized or unsupported key format';
   SJOSEJWKPEMContainsECNotRSA = '[JWK] PEM contains an EC key, not an RSA key';
@@ -265,6 +267,13 @@ resourcestring
 ///   once BIO_read stops, BIO_eof tells the two apart: data still in the BIO means the read
 ///   failed partway, and returning what was read so far would hand back a truncated PEM.
 /// </remarks>
+function NewBIOFromBytes(const AData: TBytes): PBIO;
+begin
+  Result := BIO_new(BIO_s_mem);
+  if Length(AData) > 0 then
+    BIO_write(Result, @AData[0], Length(AData));
+end;
+
 function ReadBIOToBytes(ABio: PBIO): TBytes;
 var
   LBuffer: TBytes;
@@ -608,9 +617,8 @@ function TDefaultRSAProvider.LoadPrivateKey(const AKey: TBytes): PRSA;
 var
   LBio: PBIO;
 begin
-  LBio := BIO_new(BIO_s_mem);
+  LBio := NewBIOFromBytes(AKey);
   try
-    BIO_write(LBio, @AKey[0], Length(AKey));
     Result := PEM_read_bio_RSAPrivateKey(LBio, nil, nil, nil);
     if Result = nil then
       raise ESignException.CreateFmt(SJOSERSALoadPrivateKeyError, [JoseSSL.GetLastError]);
@@ -624,10 +632,9 @@ var
   LBio: PBIO;
   LPem: TBytes;
 begin
-  LBio := BIO_new(BIO_s_mem);
+  LPem := TJOSEDefaultOpenSslPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
+  LBio := NewBIOFromBytes(LPem);
   try
-    LPem := TJOSEDefaultOpenSslPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
-    BIO_write(LBio, @LPem[0], Length(LPem));
     if StartsWith(LPem, TJOSEDefaultOpenSslPem.PEM_PUBKEY_PKCS1) then
       Result := PEM_read_bio_RSAPublicKey(LBio, nil, nil, nil)
     else
@@ -687,9 +694,8 @@ var
 begin
   TJOSEDefaultOpenSslPem.LoadOpenSSL;
 
-  LBio := BIO_new(BIO_s_mem);
+  LBio := NewBIOFromBytes(AKey);
   try
-    BIO_write(LBio, @AKey[0], Length(AKey));
     LRsa := PEM_read_bio_RSAPrivateKey(LBio, nil, nil, nil);
     Result := (LRsa <> nil);
     if Result then
@@ -707,10 +713,9 @@ var
 begin
   TJOSEDefaultOpenSslPem.LoadOpenSSL;
 
-  LBio := BIO_new(BIO_s_mem);
+  LPem := TJOSEDefaultOpenSslPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
+  LBio := NewBIOFromBytes(LPem);
   try
-    LPem := TJOSEDefaultOpenSslPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
-    BIO_write(LBio, @LPem[0], Length(LPem));
     if StartsWith(LPem, TJOSEDefaultOpenSslPem.PEM_PUBKEY_PKCS1) then
       LRsa := PEM_read_bio_RSAPublicKey(LBio, nil, nil, nil)
     else
@@ -823,9 +828,8 @@ var
 begin
   TJOSEDefaultOpenSslPem.LoadOpenSSL;
 
-  LBIO := BIO_new(BIO_s_mem);
+  LBIO := NewBIOFromBytes(AKey);
   try
-    BIO_write(LBIO, @AKey[0], Length(AKey));
     Result := PEM_read_bio_PrivateKey(LBIO, nil, nil, nil);
     if Result = nil then
       raise ESignException.CreateFmt(SJOSEECDSALoadPrivateKeyError, [JoseSSL.GetLastError]);
@@ -841,11 +845,9 @@ var
 begin
   TJOSEDefaultOpenSslPem.LoadOpenSSL;
 
-  LKeyBuffer := BIO_new(BIO_s_mem);
+  LPem := TJOSEDefaultOpenSslPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
+  LKeyBuffer := NewBIOFromBytes(LPem);
   try
-    LPem := TJOSEDefaultOpenSslPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
-    BIO_write(LKeyBuffer, @LPem[0], Length(LPem));
-
     Result := JoseSSL.PEM_read_bio_PUBKEY(LKeyBuffer, nil, nil, nil);
     if Result = nil then
       raise Exception.CreateFmt(SJOSEECDSALoadPublicKeyError, [JoseSSL.GetLastError]);
@@ -949,9 +951,8 @@ var
 begin
   TJOSEDefaultOpenSslPem.LoadOpenSSL;
 
-  LBio := BIO_new(BIO_s_mem);
+  LBio := NewBIOFromBytes(AKey);
   try
-    BIO_write(LBio, @AKey[0], Length(AKey));
     // An EC_KEY, not an EVP_PKEY: it must go back through EC_KEY_free. Freed
     // as an EVP_PKEY, its fields were read as EVP_PKEY's, which on Win64 put
     // the low half of a heap pointer where the reference count is, and half
@@ -973,10 +974,9 @@ var
 begin
   TJOSEDefaultOpenSslPem.LoadOpenSSL;
 
-  LBio := BIO_new(BIO_s_mem);
+  LPem := TJOSEDefaultOpenSslPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
+  LBio := NewBIOFromBytes(LPem);
   try
-    LPem := TJOSEDefaultOpenSslPem.PublicKeyPemBytesFromKeyOrCert(AKey, FCertificate);
-    BIO_write(LBio, @LPem[0], Length(LPem));
     LKey := JoseSSL.PEM_read_bio_PUBKEY(LBio, nil, nil, nil);
 
     Result := (LKey <> nil);
@@ -1045,13 +1045,6 @@ begin
   Result := JoseSSL.BN_bin2bn(@AValue[0], Length(AValue), nil);
   if not Assigned(Result) then
     raise ESignException.Create(SJOSEJWKBignumConversionError);
-end;
-
-function NewBIOFromBytes(const AData: TBytes): PBIO;
-begin
-  Result := BIO_new(BIO_s_mem);
-  if Length(AData) > 0 then
-    BIO_write(Result, @AData[0], Length(AData));
 end;
 
 function TryLoadRSA(const APEM: TBytes): PRSA;
@@ -1211,6 +1204,11 @@ begin
           JoseSSL.BN_free(LD);
         end;
       end;
+
+      // The point must be on the curve, of the group's order and, with a private key, equal to d*G: OpenSSL 1.0.2
+      // checks none of it when the coordinates are set, and a mismatched d would sign for another public key
+      if JoseSSL.EC_KEY_check_key(Result) <> 1 then
+        raise ESignException.Create(SJOSEJWKECKeyCheckFailed);
     finally
       JoseSSL.EC_POINT_free(LPoint);
       JoseSSL.BN_CTX_free(LCtx);
@@ -2038,11 +2036,12 @@ function TDefaultHmacProvider.Sign(const AInput, AKey: TBytes; AAlg: THMACAlgori
 var
   LHashAlg: THashSHA2.TSHA2Version;
 begin
-  LHashAlg := THashSHA2.TSHA2Version.SHA256;
   case AAlg of
     THMACAlgorithm.SHA256: LHashAlg := THashSHA2.TSHA2Version.SHA256;
     THMACAlgorithm.SHA384: LHashAlg := THashSHA2.TSHA2Version.SHA384;
     THMACAlgorithm.SHA512: LHashAlg := THashSHA2.TSHA2Version.SHA512;
+  else
+    raise EJOSECryptoException.CreateFmt(SJOSEHMACUnsupportedAlgorithm, [Ord(AAlg)]);
   end;
   Result := THashSHA2.GetHMACAsBytes(AInput, AKey, LHashAlg);
 end;
@@ -2051,8 +2050,6 @@ function TDefaultHmacProvider.Sign(const AInput, AKey: TBytes; AAlg: THMACAlgori
 var
   LSigner: TIdHMAC;
 begin
-  LSigner := nil;
-
   if not IdSSLOpenSSL.LoadOpenSSLLibrary then
     raise Exception.Create(SJOSEErrorLoadingOpenSSLLibraries);
 
@@ -2060,6 +2057,8 @@ begin
     THMACAlgorithm.SHA256: LSigner := TIdHMACSHA256.Create;
     THMACAlgorithm.SHA384: LSigner := TIdHMACSHA384.Create;
     THMACAlgorithm.SHA512: LSigner := TIdHMACSHA512.Create;
+  else
+    raise EJOSECryptoException.CreateFmt(SJOSEHMACUnsupportedAlgorithm, [Ord(AAlg)]);
   end;
 
   try

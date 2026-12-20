@@ -178,6 +178,10 @@ type
     // a valid "signature" (Wycheproof json_web_key_test 9)
     [Test]
     procedure TestRSAVerifyRejectsPublicExponentOne;
+
+    // The OpenSSL providers used to read AKey[0] of an empty key: nil with range checks off, ERangeError with them on
+    [Test]
+    procedure TestProviderRefusesAnEmptyKey;
   end;
 
 implementation
@@ -187,6 +191,32 @@ uses
   JOSE.Providers,
   JOSE.Consumer,
   JOSE.Tests.Utils;
+
+procedure TTestJWA.TestProviderRefusesAnEmptyKey;
+var
+  LInput: TBytes;
+  LVerified: Boolean;
+begin
+  LInput := TEncoding.ASCII.GetBytes('input');
+
+  Assert.IsNotNull(TTestUtils.RaisedClass(
+    procedure
+    begin
+      TJOSEProviders.RSA.Sign(LInput, [], TRSAAlgorithm.RS256);
+    end), 'Signing with an empty key must raise');
+
+  // The OpenSSL stacks raise, CryptoLib answers False: either is a refusal
+  LVerified := False;
+  TTestUtils.RaisedClass(
+    procedure
+    begin
+      LVerified := TJOSEProviders.RSA.Verify(LInput, LInput, [], TRSAAlgorithm.RS256);
+    end);
+  Assert.IsFalse(LVerified, 'Verifying with an empty key must not succeed');
+
+  Assert.IsFalse(TJOSEProviders.RSA.VerifyPrivateKey([]), 'An empty private key is not valid');
+  Assert.IsFalse(TJOSEProviders.RSA.VerifyPublicKey([]), 'An empty public key is not valid');
+end;
 
 /// <summary>APEM with APrefix put in front of it: the shapes a real key file can take</summary>
 function PrefixedPEM(const APEM: TBytes; const APrefix: string): TBytes;
