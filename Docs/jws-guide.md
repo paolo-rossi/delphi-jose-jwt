@@ -693,7 +693,8 @@ verified with the key set: kid=ec-2026, sub=paolo.rossi
 provided its own `alg` (if it has one) does not contradict the header's. A token with no `kid`
 resolves only against a set holding exactly one key; anything else raises `EJOSEException` rather
 than guessing. The `TJSONWebKey` overloads of `Verify`/`VerifyOrRaise` also refuse a key whose `use`,
-`key_ops` or `alg` rule out verifying this token.
+`key_ops` or `alg` rule out verifying this token, or whose type does not fit its algorithm: an `RSA`
+key is never used for `HS256`, an `oct` key for `RS256`, or a P-256 key for `ES384`.
 
 **The `kid` is a hint, not a credential.** It is read before anything is verified: use it to pick a
 key from the ones you already trust, never to load a key from wherever it points. The signature

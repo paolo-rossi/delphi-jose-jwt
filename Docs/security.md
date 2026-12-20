@@ -218,7 +218,7 @@ the token header asks for it. See the [JWE guide](jwe-guide.md#compression).
 | Decompression capped | `TJWE.MaxDecompressedSize` (250 000 bytes by default) stops decompression bombs |
 | One nesting level | A nested JWT cannot make the consumer decrypt an unbounded chain |
 | `RSA1_5` not implemented | Vulnerable to padding-oracle attacks |
-| JWK key use enforced | A JWK whose `use`, `key_ops` or `alg` forbids an operation is refused for it |
+| JWK key use enforced | A JWK whose `use`, `key_ops` or `alg` forbids an operation is refused for it, and so is one whose `kty` does not fit the algorithm (`oct` for `HS*`/`dir`, `RSA` for `RS*`/`PS*`/`RSA-OAEP*`, `EC` on the algorithm's curve for `ES*`), even when it carries no `alg` |
 | Tested against attacks | Google's Project Wycheproof JOSE vectors run on all three crypto stacks |
 
 ---

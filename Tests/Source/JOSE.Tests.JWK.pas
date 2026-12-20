@@ -261,12 +261,20 @@ type
     [Test]
     procedure TestCheckPermits_Alg;
 
+    // [kty] (and for EC [crv]) must fit the algorithm, whether or not the key carries [alg]
+    [Test]
+    procedure TestCheckPermits_KeyType;
+
     // TJOSE.Verify/Decrypt with a TJSONWebKey apply CheckPermits
     [Test]
     procedure TestVerify_EncryptionKeyIsRefused;
 
     [Test]
     procedure TestVerify_KeyAlgMustMatchTheToken;
+
+    // The RS256 -> HS256 swap with a JWK that carries no [alg]: refused by the JWK itself, before any PEM check
+    [Test]
+    procedure TestVerify_RSAKeyIsRefusedForHS256;
   end;
 
 implementation
@@ -1938,7 +1946,7 @@ begin
 
     // One of the names is enough
     LJWK.KeyOps := [TJOSEKeyOperation.UnwrapKey];
-    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Decrypt, TJOSEKeyOperation.UnwrapKey], 'RSA-OAEP', '', False,
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Decrypt, TJOSEKeyOperation.UnwrapKey], 'dir', '', False,
       '[unwrapKey], decrypt or unwrapKey');
   finally
     LJWK.Free;
@@ -1975,6 +1983,101 @@ begin
   try
     CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'HS256', '', False, 'HS256 key, HS256');
     CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'HS512', '', True, 'HS256 key, HS512');
+  finally
+    LJWK.Free;
+  end;
+end;
+
+procedure TTestJWK.TestCheckPermits_KeyType;
+var
+  LJWK: TJSONWebKey;
+begin
+  LJWK := TJSONWebKey.CreateOct('0123456789abcdef0123456789abcdef');
+  try
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'HS256', '', False, 'oct key, HS256');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Decrypt], 'dir', '', False, 'oct key, dir');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'RS256', '', True, 'oct key, RS256');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'PS256', '', True, 'oct key, PS256');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'ES256', '', True, 'oct key, ES256');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Decrypt], 'RSA-OAEP', '', True, 'oct key, RSA-OAEP');
+    // Nothing would be done with the key for an algorithm this library does not implement
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'XYZ', '', False, 'oct key, unknown algorithm');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], '', '', False, 'oct key, no algorithm');
+  finally
+    LJWK.Free;
+  end;
+
+  LJWK := TJSONWebKey.FromPEM(TFile.ReadAllBytes(TPath.Combine(FKeysPath, 'rsa-public.pem')));
+  try
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'RS256', '', False, 'RSA key, RS256');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'PS512', '', False, 'RSA key, PS512');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Encrypt], 'RSA-OAEP-256', '', False, 'RSA key, RSA-OAEP-256');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'HS256', '', True, 'RSA key, HS256');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'ES256', '', True, 'RSA key, ES256');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Encrypt], 'dir', '', True, 'RSA key, dir');
+  finally
+    LJWK.Free;
+  end;
+
+  LJWK := TJSONWebKey.FromPEM(TFile.ReadAllBytes(TPath.Combine(FKeysPath, 'es256-public.pem')));
+  try
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'ES256', '', False, 'P-256 key, ES256');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'ES384', '', True, 'P-256 key, ES384');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'ES256K', '', True, 'P-256 key, ES256K');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'RS256', '', True, 'P-256 key, RS256');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'HS256', '', True, 'P-256 key, HS256');
+  finally
+    LJWK.Free;
+  end;
+
+  LJWK := TJSONWebKey.FromPEM(TFile.ReadAllBytes(TPath.Combine(FKeysPath, 'es256k-public.pem')));
+  try
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'ES256K', '', False, 'secp256k1 key, ES256K');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'ES256', '', True, 'secp256k1 key, ES256');
+  finally
+    LJWK.Free;
+  end;
+
+  LJWK := TJSONWebKey.FromPEM(TFile.ReadAllBytes(TPath.Combine(FKeysPath, 'es512-public.pem')));
+  try
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'ES512', '', False, 'P-521 key, ES512');
+    CheckPermitsRaises(LJWK, [TJOSEKeyOperation.Verify], 'ES384', '', True, 'P-521 key, ES384');
+  finally
+    LJWK.Free;
+  end;
+end;
+
+procedure TTestJWK.TestVerify_RSAKeyIsRefusedForHS256;
+var
+  LJWK: TJSONWebKey;
+  LPublicPEM: TBytes;
+  LCompact: TJOSEBytes;
+  LToken: TJWT;
+  LKey: TJWK;
+begin
+  LPublicPEM := TFile.ReadAllBytes(TPath.Combine(FKeysPath, 'rsa-public.pem'));
+
+  // The attacker's token: HS256, keyed with the public key in the form ToKeyPair would hand to the verifier
+  LJWK := TJSONWebKey.FromPEM(LPublicPEM);
+  try
+    // Key validation skipped, as only an attacker would: the library refuses a PEM as an HMAC secret
+    LKey := TJWK.Create(LJWK.ToPEM(False));
+    LToken := TJWT.Create;
+    try
+      LToken.Claims.Subject := 'admin';
+      LCompact := TJOSE.SerializeCompact(LKey, TJOSEAlgorithmId.HS256, LToken, True);
+    finally
+      LToken.Free;
+      LKey.Free;
+    end;
+
+    Assert.AreEqual('', LJWK.Alg.AsString, 'The key must carry no [alg] for this test to mean anything');
+    Assert.WillRaiseWithMessage(
+      procedure
+      begin
+        TJOSE.Verify(LJWK, LCompact).Free;
+      end,
+      EJOSEJWKException, '[JWK] The key is of [kty] "RSA", it cannot be used with "HS256"');
   finally
     LJWK.Free;
   end;

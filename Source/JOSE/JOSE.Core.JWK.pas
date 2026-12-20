@@ -135,6 +135,7 @@ type
   private
     procedure CheckRSAExponent;
     procedure CheckAlg(const AAlg, AEnc: string);
+    procedure CheckKeyTypeFor(const AAlg: string);
     function GetStringMember(const AName: string): string;
     procedure SetStringMember(const AName, AValue: string);
     function GetBytesMember(const AName: string): TJOSEBytes;
@@ -230,6 +231,9 @@ type
     ///   AAlg (the caller could not tell the algorithm) skips this one check. With AAlg "dir"
     ///   the key is the content encryption key itself, and may be labelled with the "enc"
     ///   algorithm instead, as RFC 7520 par. 5.6 does: pass it as AEnc.</para>
+    ///   <para>[kty] must be the one AAlg works with: <c>oct</c> for HS* and dir, <c>RSA</c> for RS*, PS* and
+    ///   RSA-OAEP*, <c>EC</c> for ES*, whose [crv] must also be the algorithm's curve (RFC 7518 par. 3.4, RFC 8812).
+    ///   An AAlg this library does not implement skips this check: nothing would be done with the key anyway.</para>
     /// </summary>
     /// <remarks>
     ///   AOperations is a set because one purpose can have two names: a JWE decryption key may
@@ -459,6 +463,8 @@ resourcestring
   SJOSEJWKUseForbids = '[JWK] The key is for [use] "%s", it cannot be used to %s';
   SJOSEJWKKeyOpsForbid = '[JWK] The key''s [key_ops] do not allow it to %s';
   SJOSEJWKAlgForbids = '[JWK] The key is for [alg] "%s", it cannot be used with "%s"';
+  SJOSEJWKKtyForbids = '[JWK] The key is of [kty] "%s", it cannot be used with "%s"';
+  SJOSEJWKCrvForbids = '[JWK] The key is on [crv] "%s", it cannot be used with "%s"';
   SJOSEJWKIncompleteRSACRT ='[JWK] An RSA private key must carry either all of [p, q, dp, dq, qi] or none of them';
   SJOSEJWKNoPublicHalf = '[JWK] Only RSA and EC keys have a public half - an [oct] key is entirely secret';
   SJOSEJWKMissingCrv = '[JWK] Missing required JWK member [crv]';
@@ -1201,6 +1207,45 @@ begin
   end;
 
   CheckAlg(AAlg, AEnc);
+  CheckKeyTypeFor(AAlg);
+end;
+
+procedure TJSONWebKey.CheckKeyTypeFor(const AAlg: string);
+var
+  LAlg: TJOSEAlgorithmId;
+  LKty: TJOSEKeyType;
+  LCurve: TJOSEEllipticCurve;
+begin
+  // Ties the key to the algorithm's family whether or not it carries [alg]: without it, an RSA key labelled nothing
+  // was kept from HS256 only by the PEM refusal, and an oct key from RS256 only by its bytes failing to parse as PEM
+  LAlg.AsString := AAlg;
+  case LAlg of
+    TJOSEAlgorithmId.HS256..TJOSEAlgorithmId.HS512, TJOSEAlgorithmId.Dir:
+      LKty := TJOSEKeyType.Oct;
+    TJOSEAlgorithmId.RS256..TJOSEAlgorithmId.RS512, TJOSEAlgorithmId.PS256..TJOSEAlgorithmId.PS512,
+    TJOSEAlgorithmId.RSA_OAEP, TJOSEAlgorithmId.RSA_OAEP_256:
+      LKty := TJOSEKeyType.RSA;
+    TJOSEAlgorithmId.ES256..TJOSEAlgorithmId.ES512:
+      LKty := TJOSEKeyType.EC;
+  else
+    Exit;
+  end;
+
+  if Kty <> LKty then
+    raise EJOSEJWKException.CreateFmt(SJOSEJWKKtyForbids, [Kty.AsString, AAlg]);
+
+  if LKty = TJOSEKeyType.EC then
+  begin
+    case LAlg of
+      TJOSEAlgorithmId.ES256K: LCurve := TJOSEEllipticCurve.secp256k1;
+      TJOSEAlgorithmId.ES384:  LCurve := TJOSEEllipticCurve.P384;
+      TJOSEAlgorithmId.ES512:  LCurve := TJOSEEllipticCurve.P521;
+    else
+      LCurve := TJOSEEllipticCurve.P256;
+    end;
+    if Crv <> LCurve then
+      raise EJOSEJWKException.CreateFmt(SJOSEJWKCrvForbids, [Crv.AsString, AAlg]);
+  end;
 end;
 
 procedure TJSONWebKey.CheckAlg(const AAlg, AEnc: string);
