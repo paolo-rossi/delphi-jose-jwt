@@ -1654,6 +1654,25 @@ begin
     (EVP_PKEY_CTX_ctrl(ACtx, EVP_PKEY_RSA, LCrypt, EVP_PKEY_CTRL_RSA_MGF1_MD, 0, LMd) > 0);
 end;
 
+// EVP_PKEY_encrypt/EVP_PKEY_decrypt as OpenSSL declares them. TaurusTLS 1.1.0.55 changed its
+// declaration of the output buffer from an untyped var to PByte (issue #109); both pass a pointer, so
+// calling through this type compiles and works with TaurusTLS releases before and after the change
+type
+  TTaurusEVPPKEYCrypt = function(ctx: PEVP_PKEY_CTX; out_: PByte; var outlen: TIdC_SIZET; in_: PByte;
+    inlen: TIdC_SIZET): TIdC_INT; cdecl;
+
+function TaurusPKEYEncrypt(ACtx: PEVP_PKEY_CTX; AOut: PByte; var AOutLen: TIdC_SIZET; AIn: PByte;
+  AInLen: TIdC_SIZET): TIdC_INT;
+begin
+  Result := TTaurusEVPPKEYCrypt(@EVP_PKEY_encrypt)(ACtx, AOut, AOutLen, AIn, AInLen);
+end;
+
+function TaurusPKEYDecrypt(ACtx: PEVP_PKEY_CTX; AOut: PByte; var AOutLen: TIdC_SIZET; AIn: PByte;
+  AInLen: TIdC_SIZET): TIdC_INT;
+begin
+  Result := TTaurusEVPPKEYCrypt(@EVP_PKEY_decrypt)(ACtx, AOut, AOutLen, AIn, AInLen);
+end;
+
 { TTaurusTLSRSAEncryptionProvider }
 
 constructor TTaurusTLSRSAEncryptionProvider.Create(const ACertificate: IJOSECertificateProvider);
@@ -1778,7 +1797,7 @@ begin
 
       SetLength(Result, EVP_PKEY_size(LKey));
       LOutLen := Length(Result);
-      if EVP_PKEY_encrypt(LCtx, Result[0], LOutLen, APlaintext[0], Length(APlaintext)) <= 0 then
+      if TaurusPKEYEncrypt(LCtx, @Result[0], LOutLen, @APlaintext[0], Length(APlaintext)) <= 0 then
         raise EJOSECryptoException.CreateFmt(SJOSETaurusTLSOAEPEncryptError, ['encrypt']);
       SetLength(Result, LOutLen);
     finally
@@ -1812,7 +1831,7 @@ begin
 
       LOk := (Length(ACiphertext) > 0) and (EVP_PKEY_decrypt_init(LCtx) > 0) and
         TaurusConfigureOAEP(LCtx, ADigest) and
-        (EVP_PKEY_decrypt(LCtx, LOutput[0], LOutLen, ACiphertext[0], Length(ACiphertext)) > 0);
+        (TaurusPKEYDecrypt(LCtx, @LOutput[0], LOutLen, @ACiphertext[0], Length(ACiphertext)) > 0);
 
       // One message for every failure (bad padding, wrong length, wrong key)
       if not LOk then
