@@ -137,6 +137,20 @@ type
     [Test]
     procedure TestRSARejectsSwappedHeaderAlgorithm;
 
+    // RFC 8017 8.1.2 and 8.2.2, step 1: an RSA signature is exactly as long as the modulus. A valid
+    // signature with its leading zero octet removed (or an extra one added) is another encoding of
+    // the same token, and must not verify on any provider stack
+    [Test]
+    [TestCase('RS256 leading zero removed', 'RS256,1')]
+    [TestCase('RS384 leading zero removed', 'RS384,1')]
+    [TestCase('RS512 leading zero removed', 'RS512,1')]
+    [TestCase('PS256 leading zero removed', 'PS256,1')]
+    [TestCase('PS384 leading zero removed', 'PS384,1')]
+    [TestCase('PS512 leading zero removed', 'PS512,1')]
+    [TestCase('RS256 leading zero added', 'RS256,-1')]
+    [TestCase('PS256 leading zero added', 'PS256,-1')]
+    procedure TestRSASignatureOfTheWrongLengthIsRejected(AAlg: TJOSEAlgorithmId; ABytesRemoved: Integer);
+
     // The key file as found in the wild: OpenSSL's PEM reader skips whatever precedes the BEGIN
     // line, so a prefixed file still works as an RSA key - and must still be refused for HMAC
     [Test]
@@ -473,6 +487,58 @@ begin
   Assert.IsFalse(
     VerifyCompact(FKeys.PublicKey, HEADER_RS256 + '.' + COMPACT_PAYLOAD + '.' + SIGN_RS512),
     'An RS512 signature must not verify under an RS256 header');
+end;
+
+procedure TTestJWA.TestRSASignatureOfTheWrongLengthIsRejected(AAlg: TJOSEAlgorithmId; ABytesRemoved: Integer);
+const
+  // A signature starts with a zero octet about once in 256 signings: not finding one in 5000 has a
+  // probability below 1e-8
+  MAX_ATTEMPTS = 5000;
+var
+  LToken: TJWT;
+  LSigner: TJWS;
+  LSignature: TBytes;
+  LAttempt: Integer;
+  LGenuine, LCompact: string;
+begin
+  LToken := TJWT.Create;
+  try
+    LSigner := TJWS.Create(LToken);
+    try
+      LSigner.SkipKeyValidation := True;
+      LToken.Header.Algorithm := AAlg.AsString;
+
+      // RS* is deterministic, so each attempt signs a different claims set; PS* would not need it
+      LAttempt := 0;
+      repeat
+        Inc(LAttempt);
+        if LAttempt > MAX_ATTEMPTS then
+          Assert.Fail('No signature starting with a zero octet was produced');
+        LToken.Claims.JWTId := IntToStr(LAttempt);
+        LSigner.Sign(FKeys.PrivateKey, AAlg);
+        LSignature := TBase64.URLDecode(LSigner.Signature).AsBytes;
+      until (ABytesRemoved < 0) or (LSignature[0] = 0);
+
+      LGenuine := LSigner.CompactToken.AsString;
+
+      // Still the same integer, so still a valid RSA signature value, but no longer k octets long
+      if ABytesRemoved > 0 then
+        LSignature := Copy(LSignature, ABytesRemoved, Length(LSignature) - ABytesRemoved)
+      else
+        LSignature := TBytes.Create(0) + LSignature;
+
+      LCompact := Copy(LGenuine, 1, LastDelimiter('.', LGenuine)) + TBase64.URLEncode(LSignature).AsString;
+    finally
+      LSigner.Free;
+    end;
+  finally
+    LToken.Free;
+  end;
+
+  Assert.IsTrue(VerifyCompact(FKeys.PublicKey, LGenuine), 'The signature as produced should verify');
+  Assert.WillRaise(
+    procedure begin VerifyCompact(FKeys.PublicKey, LCompact) end,
+    EJOSEException, 'A signature that is not as long as the modulus must be reported as such');
 end;
 
 procedure TTestJWA.TestRSAPublicKeyIsRejectedAsHmacSecret(const APrefix: string);

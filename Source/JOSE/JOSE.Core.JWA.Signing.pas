@@ -319,6 +319,7 @@ resourcestring
   SJOSEECDSASignatureLength = '%s requires a %d byte signature (RFC 7518 par. 3.4), got %d bytes';
   SJOSERSAKeyTooSmall = 'RSA signing keys must be at least %d bits (RFC 7518 par. 3.3 and 3.5), got %d';
   SJOSERSAKeyBadExponent = 'The RSA key has an invalid public exponent (it must be odd, at least 3 and smaller than the modulus)';
+  SJOSERSASignatureLength = '%s requires a signature as long as the key modulus, %d bytes (RFC 8017 par. 8.1.2 and 8.2.2), got %d bytes';
 
 const
   // RFC 7518 par. 3.3 (RS*) and 3.5 (PS*)
@@ -352,6 +353,25 @@ begin
 
   if not LMaterial.HasValidPublicExponent then
     raise EJOSEException.Create(SJOSERSAKeyBadExponent);
+end;
+
+/// <summary>
+///   The length in bytes of AKey's modulus, which is also the length of
+///   every RSA signature made with it. Returns 0 when it cannot be read: the
+///   stack has no RSA key-material capability, or the key is unreadable (the
+///   provider's verification then fails on its own)
+/// </summary>
+function RSAModulusBytes(const AKey: TJOSEBytes): Integer;
+var
+  LMaterial: TJOSERSAKeyMaterial;
+begin
+  try
+    if not TRSA.ReadKeyMaterial(AKey.AsBytes, LMaterial) then
+      Exit(0);
+  except
+    Exit(0);
+  end;
+  Result := (LMaterial.ModulusBits + 7) div 8;
 end;
 
 { TRSAAlgorithm }
@@ -442,11 +462,22 @@ end;
 function TRSAUsingSHAAlgorithm.VerifySignature(const AKey, AInput, ASignature: TJOSEBytes): Boolean;
 var
   LDecodedSignature: TJOSEBytes;
+  LModulusBytes: Integer;
 begin
   // Key validation belongs to the caller (TJWS.VerifySignature), which owns the SkipKeyValidation
   // policy - as it already does for HMAC. Validating here as well ignored that flag and parsed the
   // PEM twice per verification.
   LDecodedSignature := TBase64.URLDecode(ASignature);
+
+  // RFC 8017 par. 8.1.2 and 8.2.2, step 1: a signature is exactly as long as the modulus. Checked
+  // here, like the ECDSA width, so that it holds for every provider stack: CryptoLib4Pascal before
+  // v3.5 also accepted a valid signature with its leading zero bytes removed, a second encoding of
+  // the same token
+  LModulusBytes := RSAModulusBytes(AKey);
+  if (LModulusBytes > 0) and (LDecodedSignature.Size <> LModulusBytes) then
+    raise EJOSEException.CreateFmt(SJOSERSASignatureLength,
+      [FAlgorithmIdentifier.AsString, LModulusBytes, LDecodedSignature.Size]);
+
   Result := TRSA.Verify(AInput, LDecodedSignature, AKey, FRSAAlgorithm);
 end;
 
