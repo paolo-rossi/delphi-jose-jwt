@@ -15,7 +15,7 @@ metadata:
     - jwt
   readme: README.md
 variables:
-  packagesource: /Packages/11AndLater
+  packageSource: /Packages/11AndLater
 targetPlatforms:
   - compiler: delphi10.1
     platforms:
