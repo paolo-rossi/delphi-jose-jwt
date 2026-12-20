@@ -140,11 +140,21 @@ resourcestring
     'algorithm substitution)';
 
 /// <summary>
-///   True when AKey opens - leading whitespace aside - with PEM armour ("-----BEGIN").
+///   True when PEM armour ("-----BEGIN") occurs anywhere in AKey.
 /// </summary>
 /// <remarks>
-///   Compared as raw bytes rather than through a string: an HMAC secret is arbitrary binary and
-///   need not survive a text decode.
+///   <para>
+///     Searched for anywhere, not just at the start: the PEM readers of every provider stack skip
+///     whatever precedes the BEGIN line, so a key file opening with a UTF-8 BOM, "Bag Attributes"
+///     lines from a PKCS#12 export or a comment still loads as an RSA/EC key - and a prefix-only
+///     test would let that same file through as an HMAC secret. Every provider reads asymmetric
+///     keys from PEM only, so a key usable for RS*/PS*/ES* always contains the armour. A random
+///     secret containing these ten bytes is a 2^-80 event.
+///   </para>
+///   <para>
+///     Compared as raw bytes rather than through a string: an HMAC secret is arbitrary binary and
+///     need not survive a text decode.
+///   </para>
 /// </remarks>
 function JOSEKeyLooksLikePEM(const AKey: TJOSEBytes): Boolean;
 const
@@ -153,22 +163,15 @@ const
     Ord('B'), Ord('E'), Ord('G'), Ord('I'), Ord('N'));
 var
   LBytes: TBytes;
-  LStart, LIndex: Integer;
+  LIndex: Integer;
 begin
   LBytes := AKey.AsBytes;
 
-  LStart := 0;
-  while (LStart < Length(LBytes)) and (LBytes[LStart] in [9, 10, 13, 32]) do
-    Inc(LStart);
+  for LIndex := 0 to Length(LBytes) - Length(PEM_ARMOUR) do
+    if CompareMem(@LBytes[LIndex], @PEM_ARMOUR[0], Length(PEM_ARMOUR)) then
+      Exit(True);
 
-  if Length(LBytes) - LStart < Length(PEM_ARMOUR) then
-    Exit(False);
-
-  for LIndex := 0 to High(PEM_ARMOUR) do
-    if LBytes[LStart + LIndex] <> PEM_ARMOUR[LIndex] then
-      Exit(False);
-
-  Result := True;
+  Result := False;
 end;
 
 constructor THmacUsingShaAlgorithm.Create(const AAlgorithmId: TJOSEAlgorithmId; AKeyMinLength: Integer);

@@ -137,8 +137,24 @@ type
     [Test]
     procedure TestRSARejectsSwappedHeaderAlgorithm;
 
+    // The key file as found in the wild: OpenSSL's PEM reader skips whatever precedes the BEGIN
+    // line, so a prefixed file still works as an RSA key - and must still be refused for HMAC
     [Test]
-    procedure TestRSAPublicKeyIsRejectedAsHmacSecret;
+    [TestCase('Bare PEM', 'Bare')]
+    [TestCase('Leading whitespace', 'Whitespace')]
+    [TestCase('UTF-8 BOM', 'BOM')]
+    [TestCase('UTF-8 BOM on its own line', 'BOMLine')]
+    [TestCase('PKCS#12 Bag Attributes', 'BagAttributes')]
+    [TestCase('Comment line', 'Comment')]
+    [TestCase('Armour after binary bytes', 'Binary')]
+    procedure TestRSAPublicKeyIsRejectedAsHmacSecret(const APrefix: string);
+
+    [Test]
+    procedure TestRSAPrefixedPublicKeyStillVerifiesRS256;
+
+    // The reported attack end to end: default consumer, key file with leading text
+    [Test]
+    procedure TestConsumerDefaultAlgorithmsRejectHS256WithPrefixedPublicKey;
 
     // RFC 7518 par. 3.3: 2048 bits or more, for verifying as for signing
     [Test]
@@ -155,7 +171,45 @@ implementation
 uses
   System.DateUtils, System.IOUtils, System.Hash,
   JOSE.Providers,
+  JOSE.Consumer,
   JOSE.Tests.Utils;
+
+/// <summary>APEM with APrefix put in front of it: the shapes a real key file can take</summary>
+function PrefixedPEM(const APEM: TBytes; const APrefix: string): TBytes;
+var
+  LPrefix: TBytes;
+begin
+  if APrefix = 'Bare' then
+    LPrefix := []
+  else if APrefix = 'Whitespace' then
+    LPrefix := TEncoding.ASCII.GetBytes(#13#10#9'  ')
+  else if APrefix = 'BOM' then
+    LPrefix := [$EF, $BB, $BF]
+  else if APrefix = 'BOMLine' then
+    LPrefix := [$EF, $BB, $BF, 10]
+  else if APrefix = 'BagAttributes' then
+    LPrefix := TEncoding.ASCII.GetBytes(
+      'Bag Attributes'#10'    friendlyName: issuer'#10'subject=CN = issuer'#10#10)
+  else if APrefix = 'Comment' then
+    LPrefix := TEncoding.ASCII.GetBytes('# token signing key'#10)
+  else if APrefix = 'Binary' then
+    LPrefix := [$00, $FF, $2D, $2D, $42, $80]
+  else
+    raise Exception.CreateFmt('Unknown prefix [%s]', [APrefix]);
+
+  Result := LPrefix + APEM;
+end;
+
+/// <summary>An HS256 token over attacker-chosen claims, HMACed with AKey</summary>
+function ForgeHS256(const AKey: TBytes): string;
+var
+  LSigningInput, LSignature: TJOSEBytes;
+begin
+  LSigningInput := TBase64.URLEncode('{"typ":"JWT","alg":"HS256"}') + '.' +
+    TBase64.URLEncode('{"iss":"Delphi JOSE and JWT Library","sub":"attacker"}');
+  LSignature := THMAC.Sign(LSigningInput, AKey, THMACAlgorithm.SHA256);
+  Result := LSigningInput + '.' + TBase64.URLEncode(LSignature.AsBytes);
+end;
 
 /// <summary>Verifies with the key checks on, as TJOSE.Verify does; returns the message of what it raised, '' when nothing</summary>
 function VerifyWithKeyChecks(AKey: TJWK; const ACompact: string): string;
@@ -421,43 +475,61 @@ begin
     'An RS512 signature must not verify under an RS256 header');
 end;
 
-procedure TTestJWA.TestRSAPublicKeyIsRejectedAsHmacSecret;
+procedure TTestJWA.TestRSAPublicKeyIsRejectedAsHmacSecret(const APrefix: string);
 var
-  LToken: TJWT;
-  LJWS: TJWS;
-  LSigningInput, LSignature: TJOSEBytes;
-  LForged: string;
+  LKeyBytes: TBytes;
+  LKey: TJWK;
 begin
   // The RS256 -> HS256 substitution attack. The verifier holds an RSA public key; the attacker,
   // who by definition also holds it, re-signs claims of their choosing as HS256 using that key's
   // PEM text as the HMAC secret. Since TJWS takes the algorithm from the token header, only the
-  // key check stands between this token and a successful verification.
-  LSigningInput := TBase64.URLEncode('{"typ":"JWT","alg":"HS256"}') + '.' +
-    TBase64.URLEncode('{"iss":"Delphi JOSE and JWT Library","sub":"attacker"}');
-  LSignature := THMAC.Sign(LSigningInput, FKeys.PublicKey.Key, THMACAlgorithm.SHA256);
-  LForged := LSigningInput + '.' + TBase64.URLEncode(LSignature.AsBytes);
-
-  LToken := TJWT.Create;
+  // key check stands between this token and a successful verification. VerifyWithKeyChecks
+  // deliberately leaves SkipKeyValidation off - that flag opts out of this defence, as documented.
+  LKeyBytes := PrefixedPEM(FKeys.PublicKey.Key.AsBytes, APrefix);
+  LKey := TJWK.Create(LKeyBytes);
   try
-    LJWS := TJWS.Create(LToken);
-    try
-      LJWS.SetKey(FKeys.PublicKey);
-      // Deliberately NOT SkipKeyValidation - that flag opts out of this defence, as documented.
-      LJWS.CompactToken := LForged;
-
-      Assert.WillRaise(
-        procedure
-        begin
-          LJWS.VerifySignature;
-        end,
-        EJOSEException,
-        'PEM key material must be refused as an HMAC secret');
-    finally
-      LJWS.Free;
-    end;
+    Assert.Contains(VerifyWithKeyChecks(LKey, ForgeHS256(LKeyBytes)), 'PEM-armoured',
+      'PEM key material must be refused as an HMAC secret, whatever precedes the armour');
   finally
-    LToken.Free;
+    LKey.Free;
   end;
+end;
+
+procedure TTestJWA.TestRSAPrefixedPublicKeyStillVerifiesRS256;
+var
+  LKey: TJWK;
+begin
+  // Why the prefixed shapes matter: the RSA side loads such a file without complaint, so it is a
+  // key an application can really be running with
+  LKey := TJWK.Create(PrefixedPEM(FKeys.PublicKey.Key.AsBytes, 'BagAttributes'));
+  try
+    Assert.IsTrue(VerifyCompact(LKey, HEADER_RS256 + '.' + COMPACT_PAYLOAD + '.' + SIGN_RS256),
+      'A PEM public key preceded by Bag Attributes should still verify RS256');
+  finally
+    LKey.Free;
+  end;
+end;
+
+procedure TTestJWA.TestConsumerDefaultAlgorithmsRejectHS256WithPrefixedPublicKey;
+var
+  LKeyBytes: TBytes;
+  LForged: string;
+begin
+  LKeyBytes := PrefixedPEM(FKeys.PublicKey.Key.AsBytes, 'BagAttributes');
+  LForged := ForgeHS256(LKeyBytes);
+
+  // No SetExpectedAlgorithms: the default list includes HS256, so the key check is all that's left
+  Assert.WillRaise(
+    procedure
+    begin
+      TJOSEConsumerBuilder.NewConsumer
+        .SetVerificationKey(LKeyBytes)
+        .SetSkipAllValidators
+        .Build
+        .Process(LForged);
+    end,
+    EJOSEException,
+    'A forged HS256 token keyed with the RSA public key file must be refused');
 end;
 
 procedure TTestJWA.TestRSAVerifyRejectsKeyBelow2048Bits;

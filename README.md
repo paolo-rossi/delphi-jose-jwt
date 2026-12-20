@@ -293,11 +293,15 @@ TJOSEConsumerBuilder.NewConsumer
   .Process(LCompactToken);
 ```
 
-As defence in depth the `HS*` algorithms refuse a key carrying PEM armour, so the classic
-RS256 → HS256 swap fails even with a wide algorithm list. That is a backstop, not the control: it is
-bypassed along with every other key check by `SetSkipVerificationKeyValidation` /
-`TJWS.SkipKeyValidation`, and it cannot help when both the expected and the substituted algorithm
-are asymmetric. The algorithm allowlist is what you rely on.
+As defence in depth the `HS*` algorithms refuse any key that contains PEM armour (`-----BEGIN`)
+anywhere in it, not only at the start. A key file that opens with a UTF-8 BOM, the `Bag Attributes`
+lines of a PKCS#12 export or a comment still loads as an RSA/EC key, so it is refused as an HMAC
+secret too. Every provider stack reads asymmetric keys from PEM only, so this check covers any
+public key the library can verify with. That is a backstop, not the control: it is bypassed along
+with every other key check by `SetSkipVerificationKeyValidation` / `TJWS.SkipKeyValidation`, and it
+cannot help when both the expected and the substituted algorithm are asymmetric. The algorithm
+allowlist is what you rely on, so always call `SetExpectedAlgorithms`: the default list accepts
+both `HS*` and the asymmetric algorithms.
 
 **Threading model.** Signing and verifying are safe to do from several threads at once: the
 algorithm registry is built during unit initialization and only read afterwards, the lazy OpenSSL
