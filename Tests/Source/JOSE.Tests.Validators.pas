@@ -164,6 +164,11 @@ type
     // Asked for explicitly, so not one of the defaults that SetSkipAllDefaultValidators drops
     [Test]
     procedure TestExpectedTypeSurvivesSkippingTheDefaultValidators;
+    // A plain JWE carries "typ" in its own header, the one the check reads
+    [Test]
+    [TestCase('Same type',    'secevent+jwt,secevent+jwt,True')]
+    [TestCase('Another type', 'JWT,secevent+jwt,False')]
+    procedure TestExpectedTypeOnAPlainJWE(const ATokenType, AExpected: string; AAccepted: Boolean);
   end;
 
 implementation
@@ -715,6 +720,44 @@ begin
     'JWT');
 
   Assert.IsTrue(LMessage.Contains('[typ]'), 'Got: ' + LMessage);
+end;
+
+procedure TTestValidators.TestExpectedTypeOnAPlainJWE(const ATokenType, AExpected: string; AAccepted: Boolean);
+var
+  LKey, LToken: TJOSEBytes;
+  LJWT: TJWT;
+  LMessage: string;
+begin
+  LKey := TJOSEBytes.RandomBytes(16);
+
+  LJWT := TJWT.Create;
+  try
+    LJWT.Header.HeaderType := ATokenType;
+    LJWT.Claims.Subject := 'alice';
+    LToken := TJOSE.Encrypt(LKey, LJWT, TJOSEAlgorithmId.Dir, TJOSEEncryptionAlgorithmId.A128GCM);
+  finally
+    LJWT.Free;
+  end;
+
+  LMessage := '';
+  try
+    TJOSEConsumerBuilder.NewConsumer
+      .SetDecryptionKey(LKey)
+      .SetExpectedKeyManagementAlgorithms([TJOSEAlgorithmId.Dir])
+      .SetExpectedEncryptionAlgorithms([TJOSEEncryptionAlgorithmId.A128GCM])
+      .SetDisableRequireSignature
+      .SetExpectedType(True, AExpected)
+      .Build
+      .Process(LToken);
+  except
+    on E: EInvalidJWTException do
+      LMessage := E.Message;
+  end;
+
+  if AAccepted then
+    Assert.IsEmpty(LMessage, 'The token was supposed to be accepted')
+  else
+    Assert.IsTrue(LMessage.Contains('Type [typ] header value [JWT]'), 'Got: ' + LMessage);
 end;
 
 function TTestValidators.ExpiredTokenRejection(AConsumer: IJOSEConsumer): string;
