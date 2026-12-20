@@ -27,6 +27,7 @@ For every service that accepts tokens:
 - [ ] `exp` is required (`SetRequireExpirationTime`) and token lifetimes are short
 - [ ] The issuer is checked (`SetExpectedIssuer`)
 - [ ] The audience is checked (`SetExpectedAudience`), so a token for another service is refused
+- [ ] If the issuer signs more than one kind of JWT, the kind is checked (`SetExpectedType`)
 - [ ] Clock skew is small (seconds, not hours)
 - [ ] HMAC secrets are random and at least as long as the hash; RSA keys are 2048 bits or more
 - [ ] Keys and secrets are not in the source code
@@ -142,9 +143,13 @@ type and PEM checks. They exist for interoperability tests, not for production.
 
 ## Claims
 
-- **Require `exp`** and keep lifetimes short (minutes for access tokens). A token cannot be
-  revoked once issued, except by keeping a denylist of `jti` values: a short lifetime limits the
-  damage of a leaked one.
+- **Require `exp`** and keep lifetimes short (minutes for access tokens). The consumer does not
+  require it by default, so a token issued without `exp` never expires unless you call
+  `SetRequireExpirationTime`. A token cannot be revoked once issued, except by keeping a denylist
+  of `jti` values: a short lifetime limits the damage of a leaked one.
+- **Check the token type** when the issuer signs several kinds of JWT with the same key
+  ([RFC 8725 §3.11](https://tools.ietf.org/html/rfc8725#section-3.11)): `SetExpectedType(True,
+  'at+jwt')` stops, say, an ID token being accepted as an access token.
 - **Check the issuer**, so a token from another identity provider is refused even if it happens to
   verify with a key you trust.
 - **Check the audience.** Without it, a token issued for service A is accepted by service B. A

@@ -542,9 +542,10 @@ flowchart TD
 | `SetRequireSubject` | `sub` must be present |
 | `SetExpectedSubject(Subject)` | `sub` must be present and equal `Subject` |
 | `SetRequireJwtId` / `SetExpectedJwtId(Id)` | The same for `jti` |
-| `SetRequireExpirationTime` | `exp` must be present |
+| `SetRequireExpirationTime` | `exp` must be present. **Not the default**: without it, a token that carries no `exp` never expires |
 | `SetRequireIssuedAt` | `iat` must be present |
 | `SetRequireNotBefore` | `nbf` must be present |
+| `SetExpectedType(Require, Type)` | The header `typ` must be `Type` (e.g. `at+jwt`), compared case-insensitively and with the `application/` prefix optional. With `Require = False` a token without `typ` passes, one with another `typ` does not. Still applied after `SetSkipAllDefaultValidators` |
 | `SetAllowedClockSkew(N, Unit)` | Leeway for every date comparison, for clocks that are not in sync |
 | `SetMaxFutureValidity(N, Unit)` | Rejects a token whose `exp` is further than this from the evaluation time (stored in minutes: a value under a minute disables the check) |
 | `SetEvaluationTime(...)` | Validates against a fixed instant instead of the clock: for tests and replays. The `TDateTime` overload takes local time; prefer `TJOSENumericDate` |
@@ -567,9 +568,14 @@ Without any claim option the consumer still checks the dates that are present, a
 `aud` only if you configured one, and requires a signature. That is not much: a production
 consumer should at least require `exp` and check `iss` and `aud`.
 
-There is no built-in check of the header's `typ`: when you need one (to tell access tokens from
-other JWTs of the same issuer, as [RFC 8725 §3.11](https://tools.ietf.org/html/rfc8725#section-3.11)
-suggests), register a validator that tests `AContext.GetHeader.HeaderType`.
+`iss`, `sub` and `jti` must be JSON strings and `aud` a string or an array of strings (RFC 7519
+§4.1) whenever they are present: `"aud":[123]` is rejected, not read as the audience `"123"`.
+
+**Explicit typing.** When one issuer signs several kinds of JWT (access tokens, ID tokens, logout
+tokens...) with the same key, a token of one kind can be presented where another is expected.
+[RFC 8725 §3.11](https://tools.ietf.org/html/rfc8725#section-3.11) answers this with a distinct
+`typ` per kind. `SetExpectedType(True, 'at+jwt')` refuses anything else. For a nested JWT the inner
+token's `typ` is checked, for a plain JWE the JWE header's.
 
 ### Signature options, briefly
 

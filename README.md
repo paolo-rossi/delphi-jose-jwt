@@ -208,7 +208,7 @@ flowchart TB
 |  `jti`       | ✔️               |
 |  `sub`       | ✔️               |
 
-Any other check (`typ`, custom claims) can be added as a custom validator, see the [JWT guide](Docs/jwt-guide.md).
+The header `typ` can be checked with `SetExpectedType` (RFC 8725 explicit typing). Any other check (custom claims) can be added as a custom validator, see the [JWT guide](Docs/jwt-guide.md).
 
 #### Easy to use classes for compact token production
 - Easy to use `TJOSEProducer` and `TJOSEProducerBuilder` (alias `TJOSEProcess`) classes to build a new compact token with many options

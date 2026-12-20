@@ -82,6 +82,17 @@ type
     class function subValidator(ARequired: Boolean): TJOSEValidator; overload;
     class function jtiValidator(const AJwtId: string; ARequired: Boolean): TJOSEValidator; overload;
     class function jtiValidator(ARequired: Boolean): TJOSEValidator; overload;
+
+    /// <summary>
+    ///   Checks the header's "typ" against AType (RFC 8725 par. 3.11, explicit typing), so a JWT issued for one
+    ///   purpose cannot be accepted as one of another kind from the same issuer.
+    /// </summary>
+    /// <remarks>
+    ///   Compared as RFC 7515 par. 4.1.9 defines media types: case-insensitively, and with the "application/" prefix
+    ///   optional when no other "/" follows it, so "at+jwt" matches "application/at+JWT". An absent "typ" fails only
+    ///   when ARequired is True. For a nested JWT the header checked is the inner JWS's, for a plain JWE the JWE's.
+    /// </remarks>
+    class function typValidator(const AType: string; ARequired: Boolean): TJOSEValidator;
   end;
 
 
@@ -92,7 +103,9 @@ uses
   System.DateUtils,
   System.Types,
   System.StrUtils,
-  JOSE.Types.JSON;
+  System.JSON,
+  JOSE.Types.JSON,
+  JOSE.Core.JWE.Header;
 
 resourcestring
   SJOSEOneOf = 'one of ';
@@ -115,6 +128,59 @@ resourcestring
   SJOSEJTIMismatch = 'JWT Id [jti] claim value [%s] doesn''t match expected value of [%s]';
   SJOSENoSubjectClaim = 'No Subject [sub] claim present';
   SJOSESubjectMismatch = 'Subject [sub] claim value [%s] doesn''t match expected value of [%s]';
+  SJOSEClaimNotString = 'The [%s] claim is not a string';
+  SJOSEAudienceNotStrings = 'The [aud] claim is not a string or an array of strings';
+  SJOSENoTypeHeader = 'No Type [typ] header present but was expecting [%s]';
+  SJOSETypeNotString = 'The Type [typ] header is not a string';
+  SJOSETypeMismatch = 'Type [typ] header value [%s] doesn''t match expected value of [%s]';
+
+/// <summary>
+///   A JSON string, and only that: TJSONNumber descends from TJSONString in the RTL, so "is TJSONString" alone would
+///   let 123 through as the text "123"
+/// </summary>
+function IsJSONString(AValue: TJSONValue): Boolean;
+begin
+  Result := (AValue is TJSONString) and not (AValue is TJSONNumber);
+end;
+
+/// <summary>
+///   RFC 7519 par. 4.1.1-4.1.3 and 4.1.7: iss, sub and jti are strings, aud a string or an array of strings. A value of
+///   another type used to be read as its text, so "aud":[123] matched an expected audience "123"
+/// </summary>
+function CheckStringClaim(AClaims: TJWTClaims; const AName: string): string;
+var
+  LValue, LItem: TJSONValue;
+begin
+  Result := '';
+  LValue := AClaims.JSON.GetValue(AName);
+
+  if AName = TReservedClaimNames.AUDIENCE then
+  begin
+    if LValue is TJSONArray then
+    begin
+      for LItem in TJSONArray(LValue) do
+        if not IsJSONString(LItem) then
+          Exit(SJOSEAudienceNotStrings);
+    end
+    else if not IsJSONString(LValue) then
+      Exit(SJOSEAudienceNotStrings);
+  end
+  else if not IsJSONString(LValue) then
+    Result := Format(SJOSEClaimNotString, [AName]);
+end;
+
+/// <summary>
+///   A media type as RFC 7515 par. 4.1.9 compares it: lower case, without an "application/" prefix that has no other
+///   "/" after it
+/// </summary>
+function NormalizeMediaType(const AType: string): string;
+const
+  PREFIX = 'application/';
+begin
+  Result := AType.ToLower;
+  if Result.StartsWith(PREFIX) and (Pos('/', Result.Substring(Length(PREFIX))) = 0) then
+    Result := Result.Substring(Length(PREFIX));
+end;
 
 { TJOSEDateClaimsParams }
 
@@ -189,6 +255,10 @@ begin
           Exit(SJOSENoAudienceClaim)
         else
           Exit('');
+
+      Result := CheckStringClaim(LClaims, TReservedClaimNames.AUDIENCE);
+      if Result <> '' then
+        Exit;
 
       // No expected audience was configured, so there is nothing to match the
       // claim against. Only complain when the caller did ask for the audience
@@ -352,6 +422,10 @@ begin
         else
           Exit('');
 
+      Result := CheckStringClaim(LClaims, TReservedClaimNames.ISSUER);
+      if Result <> '' then
+        Exit;
+
       LIssuer := LClaims.Issuer;
       if (AIssuers.Size > 0) and not AIssuers.Contains(LIssuer) then
         Exit(Format(SJOSEIssuerMismatch,
@@ -376,6 +450,10 @@ begin
           Exit(SJOSENoJTIClaim)
         else
           Exit('');
+
+      Result := CheckStringClaim(LClaims, TReservedClaimNames.JWT_ID);
+      if Result <> '' then
+        Exit;
 
       LJWTId := LClaims.JWTId;
       if not AJwtId.IsEmpty and not AJwtId.Equals(LJwtId) then
@@ -408,6 +486,10 @@ begin
         else
           Exit('');
 
+      Result := CheckStringClaim(LClaims, TReservedClaimNames.SUBJECT);
+      if Result <> '' then
+        Exit;
+
       LSubject := LClaims.Subject;
       if not ASubject.IsEmpty and not ASubject.Equals(LSubject) then
         Exit(Format(
@@ -420,6 +502,40 @@ end;
 class function TJOSEClaimsValidators.subValidator(ARequired: Boolean): TJOSEValidator;
 begin
   Result := TJOSEClaimsValidators.subValidator('', ARequired);
+end;
+
+class function TJOSEClaimsValidators.typValidator(const AType: string; ARequired: Boolean): TJOSEValidator;
+begin
+  Result :=
+    function (AJOSEContext: TJOSEContext): string
+    var
+      LHeader: TJWTHeader;
+      LJWEHeader: TJWEHeader;
+      LValue: TJSONValue;
+      LType: string;
+    begin
+      Result := '';
+
+      // A nested JWT has had its inner JWS header copied into GetHeader by the consumer; a plain JWE has only its own
+      LHeader := AJOSEContext.GetHeader;
+      LJWEHeader := AJOSEContext.GetJWEHeader;
+      if Assigned(LJWEHeader) and not LJWEHeader.IsNestedJWT then
+        LHeader := LJWEHeader;
+
+      LValue := LHeader.JSON.GetValue(THeaderNames.HEADER_TYPE);
+      if not Assigned(LValue) then
+        if ARequired then
+          Exit(Format(SJOSENoTypeHeader, [AType]))
+        else
+          Exit('');
+
+      if not IsJSONString(LValue) then
+        Exit(SJOSETypeNotString);
+
+      LType := LValue.Value;
+      if NormalizeMediaType(LType) <> NormalizeMediaType(AType) then
+        Result := Format(SJOSETypeMismatch, [LType, AType]);
+    end;
 end;
 
 { TJOSEValidatorArrayHelper }

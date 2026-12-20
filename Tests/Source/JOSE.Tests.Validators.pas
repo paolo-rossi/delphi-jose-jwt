@@ -45,6 +45,9 @@ type
     function TokenExpiringIn(ASeconds: Integer): TJOSEBytes;
     function Accepts(AConsumer: IJOSEConsumer; const AToken: TJOSEBytes): Boolean;
     function ExpiredTokenRejection(AConsumer: IJOSEConsumer): string;
+    // The rejection message of a token whose header "typ" is AType ('' leaves it out, '#' makes it a number), with
+    // AConsumer; '' when the token is accepted
+    function TypeRejection(AConsumer: IJOSEConsumer; const AType: string): string;
   public
     // The date params record is captured by the validator closure: reading the
     // evaluation time must not write it back, or a long-lived consumer would
@@ -129,6 +132,38 @@ type
     procedure TestAudiencePresentAndNoneExpectedIsAccepted;
     [Test]
     procedure TestAudienceRequiredButNoneExpectedIsRejected;
+
+    // RFC 7519 par. 4.1: iss, sub and jti are strings, aud a string or an array of strings. Another type used to be
+    // read as its text, so "aud":[123] matched an expected audience "123"
+    [Test]
+    [TestCase('aud number',          '{"aud":123}|[aud] claim is not a string or an array of strings', '|')]
+    [TestCase('aud array of numbers','{"aud":[123]}|[aud] claim is not a string or an array of strings', '|')]
+    [TestCase('aud mixed array',     '{"aud":["a",true]}|[aud] claim is not a string or an array of strings', '|')]
+    [TestCase('iss number',          '{"iss":123}|[iss] claim is not a string', '|')]
+    [TestCase('sub boolean',         '{"sub":true}|[sub] claim is not a string', '|')]
+    [TestCase('jti object',          '{"jti":{}}|[jti] claim is not a string', '|')]
+    procedure TestNonStringClaimIsRejected(const AClaimsJSON, AMessage: string);
+    [Test]
+    procedure TestStringClaimsAreAccepted;
+    [Test]
+    procedure TestNumericAudienceDoesNotMatchItsText;
+
+    // RFC 8725 par. 3.11, compared as RFC 7515 par. 4.1.9 compares media types
+    [Test]
+    [TestCase('Exact',                     'at+jwt,at+jwt,True,True')]
+    [TestCase('Case-insensitive',          'AT+JWT,at+jwt,True,True')]
+    [TestCase('Prefix on the token',       'application/at+jwt,at+jwt,True,True')]
+    [TestCase('Prefix in the expectation', 'at+jwt,application/at+jwt,True,True')]
+    [TestCase('Another type',              'JWT,at+jwt,True,False')]
+    [TestCase('Another type, optional',    'JWT,at+jwt,False,False')]
+    [TestCase('Absent, required',          ',at+jwt,True,False')]
+    [TestCase('Absent, optional',          ',at+jwt,False,True')]
+    [TestCase('Not a string',              '#,at+jwt,False,False')]
+    [TestCase('Prefix before another /',   'application/x/at+jwt,at+jwt,False,False')]
+    procedure TestExpectedType(const ATokenType, AExpected: string; ARequire, AAccepted: Boolean);
+    // Asked for explicitly, so not one of the defaults that SetSkipAllDefaultValidators drops
+    [Test]
+    procedure TestExpectedTypeSurvivesSkippingTheDefaultValidators;
   end;
 
 implementation
@@ -585,6 +620,101 @@ begin
   finally
     LJWT.Free;
   end;
+end;
+
+function TTestValidators.TypeRejection(AConsumer: IJOSEConsumer; const AType: string): string;
+var
+  LJWT: TJWT;
+  LToken: TJOSEBytes;
+begin
+  LJWT := TJWT.Create;
+  try
+    LJWT.Claims.Subject := 'alice';
+    LJWT.Header.JSON.RemovePair('typ').Free;
+    if AType = '#' then
+      LJWT.Header.JSON.AddPair('typ', TJSONNumber.Create(1))
+    else if AType <> '' then
+      LJWT.Header.JSON.AddPair('typ', AType);
+    LToken := Sign(LJWT);
+  finally
+    LJWT.Free;
+  end;
+
+  Result := '';
+  try
+    AConsumer.Process(LToken);
+  except
+    on E: EInvalidJWTException do
+      Result := E.Message;
+  end;
+end;
+
+procedure TTestValidators.TestNonStringClaimIsRejected(const AClaimsJSON, AMessage: string);
+var
+  LMessage: string;
+begin
+  LMessage := RejectionAtRepeatedHour(AClaimsJSON);
+  Assert.IsTrue(LMessage.Contains(AMessage), 'Got: ' + LMessage);
+end;
+
+procedure TTestValidators.TestStringClaimsAreAccepted;
+begin
+  Assert.IsEmpty(RejectionAtRepeatedHour('{"aud":["a","b"],"iss":"i","sub":"s","jti":"j"}'));
+  Assert.IsEmpty(RejectionAtRepeatedHour('{"aud":"a"}'));
+end;
+
+procedure TTestValidators.TestNumericAudienceDoesNotMatchItsText;
+var
+  LConsumer: IJOSEConsumer;
+  LJWT: TJWT;
+begin
+  LConsumer := TJOSEConsumerBuilder.NewConsumer
+    .SetVerificationKey(SECRET)
+    .SetExpectedAlgorithms([TJOSEAlgorithmId.HS256])
+    .SetExpectedAudience(True, ['123'])
+    .Build;
+
+  LJWT := TJWT.Create;
+  try
+    LJWT.Claims.JSON.AddPair('aud', TJSONArray.Create(TJSONNumber.Create(123), TJSONNumber.Create(124)));
+    Assert.IsFalse(Accepts(LConsumer, Sign(LJWT)), 'A numeric 123 is not the audience "123"');
+  finally
+    LJWT.Free;
+  end;
+end;
+
+procedure TTestValidators.TestExpectedType(const ATokenType, AExpected: string; ARequire, AAccepted: Boolean);
+var
+  LMessage: string;
+begin
+  LMessage := TypeRejection(
+    TJOSEConsumerBuilder.NewConsumer
+      .SetVerificationKey(SECRET)
+      .SetExpectedAlgorithms([TJOSEAlgorithmId.HS256])
+      .SetExpectedType(ARequire, AExpected)
+      .Build,
+    ATokenType);
+
+  if AAccepted then
+    Assert.IsEmpty(LMessage, 'The token was supposed to be accepted')
+  else
+    Assert.IsTrue(LMessage.Contains('[typ]'), 'The token was supposed to be refused for its typ. Got: ' + LMessage);
+end;
+
+procedure TTestValidators.TestExpectedTypeSurvivesSkippingTheDefaultValidators;
+var
+  LMessage: string;
+begin
+  LMessage := TypeRejection(
+    TJOSEConsumerBuilder.NewConsumer
+      .SetVerificationKey(SECRET)
+      .SetExpectedAlgorithms([TJOSEAlgorithmId.HS256])
+      .SetSkipAllDefaultValidators
+      .SetExpectedType(True, 'at+jwt')
+      .Build,
+    'JWT');
+
+  Assert.IsTrue(LMessage.Contains('[typ]'), 'Got: ' + LMessage);
 end;
 
 function TTestValidators.ExpiredTokenRejection(AConsumer: IJOSEConsumer): string;

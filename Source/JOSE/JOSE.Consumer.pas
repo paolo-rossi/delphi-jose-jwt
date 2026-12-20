@@ -171,7 +171,17 @@ type
     function SetExpectedSubject(const ASubject: string): IJOSEConsumerBuilder;
     function SetRequireJwtId: IJOSEConsumerBuilder;
     function SetExpectedJwtId(const AJwtId: string): IJOSEConsumerBuilder;
+    /// <summary>
+    ///   The header "typ" the token must carry (RFC 8725 par. 3.11), such as "at+jwt" for OAuth access tokens
+    ///   (RFC 9068): a JWT the same issuer signs for another purpose is then refused. Compared case-insensitively,
+    ///   with the "application/" prefix optional. With ARequireType False a token without "typ" is accepted; one with
+    ///   a different "typ" never is. Applied even with SetSkipAllDefaultValidators, since it is asked for explicitly
+    /// </summary>
+    function SetExpectedType(ARequireType: Boolean; const AExpectedType: string): IJOSEConsumerBuilder;
     // Date-based Claims
+    /// <summary>
+    ///   Refuses a token without "exp". Not the default: without it, a token that carries no "exp" never expires
+    /// </summary>
     function SetRequireExpirationTime: IJOSEConsumerBuilder;
     function SetRequireIssuedAt: IJOSEConsumerBuilder;
     function SetRequireNotBefore: IJOSEConsumerBuilder;
@@ -207,6 +217,7 @@ type
     FDateValidator: TJOSEValidator;
     FAudValidator: TJOSEValidator;
     FIssValidator: TJOSEValidator;
+    FTypValidator: TJOSEValidator;
 
     FVerificationKey: TJOSEBytes;
     FDecryptionKey: TJOSEBytes;
@@ -252,6 +263,7 @@ type
     function SetExpectedSubject(const ASubject: string): IJOSEConsumerBuilder;
     function SetRequireJwtId: IJOSEConsumerBuilder;
     function SetExpectedJwtId(const AJwtId: string): IJOSEConsumerBuilder;
+    function SetExpectedType(ARequireType: Boolean; const AExpectedType: string): IJOSEConsumerBuilder;
     // Date-based Claims
     function SetRequireExpirationTime: IJOSEConsumerBuilder;
     function SetRequireIssuedAt: IJOSEConsumerBuilder;
@@ -342,6 +354,9 @@ begin
       else
         FValidators.Add(TJOSEClaimsValidators.jtiValidator(FJwtId, FRequireJwtId));
     end;
+
+    if Assigned(FTypValidator) then
+      FValidators.Add(FTypValidator);
   end;
 end;
 
@@ -469,6 +484,12 @@ function TJOSEConsumerBuilder.SetExpectedJwtId(const AJwtId: string): IJOSEConsu
 begin
   FJwtId := AJwtId;
   SetRequireJwtId;
+  Result := Self as IJOSEConsumerBuilder;
+end;
+
+function TJOSEConsumerBuilder.SetExpectedType(ARequireType: Boolean; const AExpectedType: string): IJOSEConsumerBuilder;
+begin
+  FTypValidator := TJOSEClaimsValidators.typValidator(AExpectedType, ARequireType);
   Result := Self as IJOSEConsumerBuilder;
 end;
 
