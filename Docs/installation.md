@@ -23,7 +23,12 @@ what you need to deploy with your application (OpenSSL, for some algorithms).
 
 Older versions (XE6 and later) may work but are not tested. On XE6 and older, `Source\JOSE.inc`
 switches off `RSA_SIGNING`, which removes RSA and ECDSA signing and RSA-OAEP: only HMAC, `dir` and
-the symmetric JWE algorithms remain. The same happens on iOS.
+the symmetric JWE algorithms remain.
+
+On iOS only the Default provider stack is missing, because iOS does not allow OpenSSL to be loaded
+at run time as Indy does. RSA, ECDSA and RSA-OAEP stay available through another stack: the
+pure-Pascal [CryptoLib4Pascal](providers.md#cryptolib4pascal-pure-pascal) stack needs no native
+library and covers them all, certificates included.
 
 The library uses these parts of the RTL: `System.JSON`, `System.Rtti`, `System.Generics.*`,
 `System.NetEncoding`, `System.Hash` (HMAC, from Delphi 10 Seattle), `System.ZLib` (JWE
